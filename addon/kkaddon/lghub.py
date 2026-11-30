@@ -44,6 +44,7 @@ TICK = 1.0  # s
 WAKE_EVERY = 15.0  # s: zo vaak een Wake-on-LAN-pakket zolang de tv niet reageert
 SHOW_FOR = 180.0  # s: zo lang wachten tot een tv na aanzetten bereikbaar is voor het dashboard
 RETRY = 30.0  # s: een ingang die niet doorkwam, opnieuw proberen
+KEEP_EVERY = 60.0  # s: zo vaak een kleine aanwijzerbeweging zolang de browser vooraan staat, zodat de tv niet in slaap valt
 HOME = "com.webos.app.home"
 BROWSER = "com.webos.app.browser"
 FS_DELAY = 5.0  # s na het openen van het dashboard: de pagina is dan geladen en klaar voor de klik
@@ -69,6 +70,7 @@ class LgHub:
         self.values: dict[str, dict] = {}
         self.tasks: dict[str, asyncio.Task] = {}
         self.seen: dict[str, dict] = {}  # tv -> {ingang: laatst gevolgde stand}
+        self.nudged: dict[str, float] = {}  # tv -> tijdstip van de laatste beweging om hem wakker te houden
         self.pending: dict[str, dict] = {}  # tv -> {"until", "woke"}: het dashboard moet nog open
         self.last: dict[str, dict] = {}  # tv -> {ingang: wat er laatst gebeurde}, voor de zijbalk
         self._failed: dict[tuple[str, str], float] = {}
@@ -94,7 +96,7 @@ class LgHub:
         ins = v.get("inputs") if isinstance(v.get("inputs"), dict) else {}
         apps = v.get("apps") if isinstance(v.get("apps"), list) else OWN_APPS
         return {"name": str(v.get("name") or "TV")[:60], "host": str(v.get("host") or ""), "mac": norm_mac(v.get("mac") or ""), "key": str(v.get("key") or ""),
-                "url": str(v.get("url") or ""), "off_mode": v.get("off_mode") if v.get("off_mode") in OFF_MODES else "screen", "fullscreen": v.get("fullscreen") is not False,
+                "url": str(v.get("url") or ""), "off_mode": v.get("off_mode") if v.get("off_mode") in OFF_MODES else "screen", "fullscreen": v.get("fullscreen") is not False, "keepawake": v.get("keepawake") is not False,
                 "apps": [a for a in apps if isinstance(a, str) and APP_RE.match(a)][:40],
                 "inputs": {n: ins[n] for n, _, _ in INPUTS if isinstance(ins.get(n), str)}}
 
@@ -159,6 +161,8 @@ class LgHub:
             new["off_mode"] = b["off_mode"]
         if "fullscreen" in b:
             new["fullscreen"] = bool(b["fullscreen"])
+        if "keepawake" in b:
+            new["keepawake"] = bool(b["keepawake"])
         if "apps" in b:
             apps = b["apps"] if isinstance(b["apps"], list) else str(b["apps"] or "").replace(",", " ").split()
             if not all(isinstance(a, str) and APP_RE.match(a) for a in apps) or len(apps) > 40:
@@ -388,11 +392,24 @@ class LgHub:
             self.engine._emit("lg", what="show", lg=did, log=False)
             self._poke()
 
+    def _keep_awake(self, did: str, dev: dict, now: float) -> None:
+        """Het dashboard blijft de hele dag open, en de tv start na een paar minuten zonder handeling zijn screensaver. De browser van de tv kent geen
+        Wake Lock en een filmpje in de pagina helpt niet (gemeten), dus geven we zelf een teken van leven: een kleine aanwijzerbeweging. Alleen als de
+        browser vooraan staat (nooit tijdens kijken) en het scherm aan is."""
+        c = self.clients.get(did)
+        if not dev["keepawake"] or c is None or not c.connected or now - self.nudged.get(did, -KEEP_EVERY) < KEEP_EVERY:
+            return
+        s = self.state(did)
+        if s["on"] and s["app"] == BROWSER:
+            self.nudged[did] = now
+            c.nudge_soon()
+
     def tick(self) -> None:
         now = time.monotonic()
         for did in list(self.pending):
             self._step_show(did, now)
         for did, dev in self.devices.items():
+            self._keep_awake(did, dev, now)
             mem = self.seen.setdefault(did, {})
             for name, _, label in INPUTS:
                 ref = dev["inputs"].get(name)
@@ -447,7 +464,7 @@ class LgHub:
         out = []
         for did, dev in self.devices.items():
             c = self.clients.get(did)
-            out.append({"id": did, "name": dev["name"], "host": dev["host"], "mac": dev["mac"], "url": dev["url"], "off_mode": dev["off_mode"], "fullscreen": dev["fullscreen"], "click_error": c.click_error if c else "",
+            out.append({"id": did, "name": dev["name"], "host": dev["host"], "mac": dev["mac"], "url": dev["url"], "off_mode": dev["off_mode"], "fullscreen": dev["fullscreen"], "keepawake": dev["keepawake"], "click_error": c.click_error if c else "",
                         "apps": list(dev["apps"]), "has_key": bool(dev["key"]), "configured": bool(dev["host"]), "online": self.is_online(did),
                         "pairing": bool(c and c.pairing), "rejected": bool(c and c.rejected), "error": c.last_error if c else "",
                         "showing": did in self.pending, "inputs": dict(dev["inputs"]), "last": dict(self.last.get(did, {})), "state": self.state(did),

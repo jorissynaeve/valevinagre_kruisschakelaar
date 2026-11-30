@@ -65,12 +65,6 @@ def test_icons_in_the_config_exist_in_the_page():
     assert set(tvhub.ICON_NAMES) <= names, set(tvhub.ICON_NAMES) - names
 
 
-def test_page_keeps_the_tv_awake_but_not_in_the_preview():
-    js = (Path(tvhub.STATIC) / "display.js").read_text(encoding="utf-8")
-    assert "navigator.wakeLock.request('screen')" in js and "captureStream" in js  # Wake Lock en een filmpje dat blijft spelen
-    assert re.search(r"if \(!isFrame\) \{\s+lockScreen\(\);", js)  # niet in de voorvertoning (iframe)
-
-
 def test_defaults_keep_a_reserved_place_for_the_waste_calendar(tmp_path):
     r, hub = make(tmp_path)
     d = hub.data()

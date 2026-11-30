@@ -41,7 +41,10 @@ def test_click_goes_to_the_pointer_socket_as_a_click():
         await eventually(lambda: c.connected)
         await c.click()
         await eventually(lambda: tv.pointer)
-        assert tv.pointer == ["type:click\n\n"], "zoals de LG-app op een telefoon"
+        assert tv.pointer[-1] == "type:click\n\n", "zoals de LG-app op een telefoon"
+        moves = tv.pointer[:-1]
+        assert moves and all(m.startswith("type:move\ndx:") for m in moves), "eerst de aanwijzer van de adresbalk af naar de pagina"
+        assert sum(int(m.split("dx:")[1].split("\n")[0]) for m in moves) > 0 and sum(int(m.split("dy:")[1].split("\n")[0]) for m in moves) > 0
         t.cancel()
         await tv.stop()
     asyncio.run(go())
@@ -57,7 +60,7 @@ def test_click_soon_clicks_after_the_delay_only_if_it_still_applies():
         await asyncio.sleep(0.4)
         assert tv.pointer == [], "de browser staat niet meer vooraan: niet klikken, want dat kan een film zijn"
         assert c.click_soon(0.05, lambda: True) and c.click_soon(0.05)
-        await eventually(lambda: len(tv.pointer) == 2)
+        await eventually(lambda: tv.pointer.count("type:click\n\n") == 2)
         assert c.click_error == ""
         t.cancel()
         await tv.stop()
@@ -151,8 +154,8 @@ def test_end_to_end_the_fake_tv_receives_the_click_after_the_page_opened(tmp_pat
         await eventually(lambda: hub.is_online(did) and hub.state(did)["app"] == "com.webos.app.home")
         hub.show(did)
         await eventually(lambda: hub.state(did)["app"] == "com.webos.app.browser")
-        await eventually(lambda: tv.pointer)
-        assert tv.pointer == ["type:click\n\n"]
+        await eventually(lambda: "type:click\n\n" in tv.pointer)
+        assert tv.pointer[-1] == "type:click\n\n" and tv.pointer[0].startswith("type:move"), "eerst naar de pagina, dan klikken"
         hub.close()
         await tv.stop()
     asyncio.run(go())
@@ -166,3 +169,67 @@ def test_the_page_asks_for_fullscreen_on_a_click_and_not_inside_the_preview():
     assert re.search(r"for \(const ev of \['pointerdown', 'click', 'keydown'\]\) addEventListener\(ev, goFull", js)
     assert "requestFullscreen || el.webkitRequestFullscreen" in js, "de tv-browser kent beide namen"
     assert "const isFrame = window.self !== window.top" in js and "if (isFrame || fsElement()) return;" in js, "geen volledig scherm in de voorvertoning"
+
+
+# ------------------------------------------------------------ de tv wakker houden
+
+
+def test_nudge_is_a_tiny_move_there_and_back():
+    async def go():
+        tv = await FakeTv().start()
+        c = lg.LgClient("127.0.0.1", KEY, port=tv.port, scheme="ws", answer=1.0, retry=(0.05, 0.1))
+        t = asyncio.get_running_loop().create_task(c.run())
+        await eventually(lambda: c.connected)
+        assert c.nudge_soon()
+        await eventually(lambda: len(tv.pointer) == 2)
+        assert tv.pointer == ["type:move\ndx:2\ndy:0\ndown:0\n\n", "type:move\ndx:-2\ndy:0\ndown:0\n\n"], "netto niets verschoven"
+        t.cancel()
+        await tv.stop()
+    asyncio.run(go())
+
+
+def test_nudge_is_refused_without_a_link():
+    assert lg.LgClient("127.0.0.1").nudge_soon() is False
+
+
+def test_the_tv_is_kept_awake_every_minute_while_the_browser_is_in_front(tmp_path, monkeypatch):
+    r, hub, did, c = hub_with(tmp_path)
+    t = [1000.0]
+    monkeypatch.setattr(lghub.time, "monotonic", lambda: t[0])
+    hub.tick()
+    assert c.nudges == 0, "het beginscherm: niets te doen"
+    hub._on_state(did, {"app": "com.webos.app.browser"})
+    hub.tick()
+    assert c.nudges == 1
+    t[0] += lghub.KEEP_EVERY - 1
+    hub.tick()
+    assert c.nudges == 1, "nog geen minuut"
+    t[0] += 2
+    hub.tick()
+    assert c.nudges == 2
+
+
+def test_the_tv_is_not_nudged_while_watching_when_the_screen_is_off_or_when_switched_off(tmp_path, monkeypatch):
+    r, hub, did, c = hub_with(tmp_path)
+    t = [1000.0]
+    monkeypatch.setattr(lghub.time, "monotonic", lambda: t[0])
+    hub._on_state(did, {"app": "netflix"})
+    hub.tick()
+    hub._on_state(did, {"app": "com.webos.app.browser", "power": "Screen Off"})
+    t[0] += 100
+    hub.tick()
+    assert c.nudges == 0
+    hub._on_state(did, {"power": "Active"})
+    hub.update(did, {"keepawake": False})
+    t[0] += 100
+    hub.tick()
+    assert c.nudges == 0 and hub.status()[0]["keepawake"] is False
+    hub.update(did, {"keepawake": True})
+    t[0] += 100
+    hub.tick()
+    assert c.nudges == 1
+
+
+def test_keepawake_is_on_by_default_also_for_a_saved_tv():
+    assert lghub.LgHub._defaults({"name": "Oud", "host": "1.2.3.4"})["keepawake"] is True
+    assert lghub.LgHub._defaults({"name": "Oud", "keepawake": False})["keepawake"] is False

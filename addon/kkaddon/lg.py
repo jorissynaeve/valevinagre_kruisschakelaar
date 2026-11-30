@@ -289,9 +289,8 @@ class LgClient:
 
     # -- bevelen
 
-    async def click(self) -> None:
-        """Een klik van de aanwijzer, zoals de LG-app op een telefoon: de tv geeft een tweede websocket voor aanwijzer en toetsen, en daar sturen we
-        `type:click`. Voor de browser telt dat als een echte klik van de afstandsbediening, en dus als een handeling van de gebruiker (volledig scherm).
+    async def _pointer(self, msgs: list[str], pause: float = 0.03) -> None:
+        """Berichten naar de aanwijzer-socket van de tv: een tweede websocket voor aanwijzer en toetsen, zoals de LG-app op een telefoon die gebruikt.
         Vraagt het recht CONTROL_MOUSE_AND_KEYBOARD; een koppeling van voor dat recht geeft `401 insufficient permissions`."""
         res = await self.request(POINTER)
         path = res.get("socketPath")
@@ -300,10 +299,27 @@ class LgClient:
         async with aiohttp.ClientSession() as http:
             ws = await asyncio.wait_for(http.ws_connect(path, ssl=False), CONNECT)
             try:
-                await ws.send_str("type:click\n\n")
-                await asyncio.sleep(0.3)  # de tv leest het bericht pas als de socket nog open is
+                for m in msgs:
+                    await ws.send_str(m)
+                    await asyncio.sleep(pause)
+                await asyncio.sleep(0.3)  # de tv leest het laatste bericht pas als de socket nog open is
             finally:
                 await ws.close()
+
+    @staticmethod
+    def _move(dx: int, dy: int) -> str:
+        return f"type:move\ndx:{dx}\ndy:{dy}\ndown:0\n\n"
+
+    async def click(self) -> None:
+        """Een klik van de aanwijzer. Een klik komt aan waar de aanwijzer staat, en die kan op de adresbalk van de browser staan: dan raakt de pagina hem
+        nooit (gemeten: de pagina zag geen enkele klik). Daarom eerst stap voor stap naar de rechteronderhoek (de tv houdt de aanwijzer op het scherm) en
+        een stuk terug, naar het midden van de pagina, en dan pas klikken. Voor de browser telt dat als een echte klik van de afstandsbediening, en dus als
+        een handeling van de gebruiker (volledig scherm)."""
+        await self._pointer([self._move(250, 150)] * 12 + [self._move(-300, -200)] * 2 + ["type:click\n\n"])
+
+    async def nudge(self) -> None:
+        """Een heel kleine beweging heen en weer: voor de tv telt dat als een handeling van de gebruiker, dus start zijn screensaver niet."""
+        await self._pointer([self._move(2, 0), self._move(-2, 0)])
 
     def click_soon(self, delay: float, only_if: Callable[[], bool] | None = None) -> bool:
         """Over `delay` seconden klikken, als `only_if` dan nog klopt (bv. de browser staat nog vooraan: nooit klikken op een film). Zonder wachten."""
@@ -320,6 +336,19 @@ class LgClient:
             except (LgError, aiohttp.ClientError, OSError, asyncio.TimeoutError) as e:
                 self.click_error = str(e) or type(e).__name__
                 log.info("%s: klik niet verstuurd: %s", self.host, self.click_error)
+        self._spawn(go())
+        return True
+
+    def nudge_soon(self) -> bool:
+        """De tv wakker houden zonder te wachten. Mislukken is niet erg: over een minuut komt de volgende."""
+        if not self.connected:
+            return False
+
+        async def go() -> None:
+            try:
+                await asyncio.wait_for(self.nudge(), 15.0)
+            except (LgError, aiohttp.ClientError, OSError, asyncio.TimeoutError) as e:
+                log.info("%s: tv niet wakker gehouden: %s", self.host, str(e) or type(e).__name__)
         self._spawn(go())
         return True
 

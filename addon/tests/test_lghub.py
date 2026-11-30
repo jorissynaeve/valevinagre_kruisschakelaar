@@ -24,6 +24,7 @@ class StubClient:
         self.ok = True
         self.click_error = ""
         self.clicks: list = []  # (wachttijd, bewaking) van elke klik voor volledig scherm
+        self.nudges = 0  # kleine bewegingen om de tv wakker te houden
 
     def _do(self, *what) -> bool:
         if self.ok and self.connected:
@@ -35,6 +36,12 @@ class StubClient:
         if not self.connected:
             return False
         self.clicks.append((delay, only_if))
+        return True
+
+    def nudge_soon(self):
+        if not self.connected:
+            return False
+        self.nudges += 1
         return True
 
     def power_off(self): return self._do("off")
