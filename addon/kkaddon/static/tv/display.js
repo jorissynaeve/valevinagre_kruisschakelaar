@@ -289,17 +289,24 @@ setInterval(() => { // de klok loopt zelf, tussen twee ophaalrondes
 // pagina opende (lghub.py); wie de pagina met de hand opent, klikt eenmaal. In de voorvertoning (een iframe) doen we dit niet.
 const isFrame = window.self !== window.top;
 const fsElement = () => document.fullscreenElement || document.webkitFullscreenElement;
-function goFull() {
+const diag = { events: [], fsError: '', wl: '', video: '' }; // wat de pagina zag, getoond onder het tekstje zolang er geen volledig scherm is
+function goFull(e) {
+  if (e && e.type) { diag.events.push(e.type); if (diag.events.length > 6) diag.events.shift(); }
   if (isFrame || fsElement()) return;
   const el = document.documentElement, f = el.requestFullscreen || el.webkitRequestFullscreen;
-  if (f) try { Promise.resolve(f.call(el)).catch(() => {}); } catch { /* geen volledig scherm mogelijk */ }
+  if (!f) { diag.fsError = 'geen requestFullscreen'; return; }
+  try { Promise.resolve(f.call(el)).catch((err) => { diag.fsError = String(err && (err.message || err.name) || err); showHint(); }); } catch (err) { diag.fsError = String(err && err.message || err); }
 }
 for (const ev of ['pointerdown', 'click', 'keydown']) addEventListener(ev, goFull, true);
 const hint = document.createElement('div');
 hint.className = 'fshint';
 hint.textContent = 'Klik met de aanwijzer voor volledig scherm';
 document.body.appendChild(hint);
-const showHint = () => { hint.style.display = isFrame || fsElement() || new URLSearchParams(location.search).get('demo') ? 'none' : 'block'; };
+const showHint = () => {
+  hint.style.display = isFrame || fsElement() || new URLSearchParams(location.search).get('demo') ? 'none' : 'block';
+  hint.textContent = 'Klik met de aanwijzer voor volledig scherm' + ` [gezien: ${diag.events.join(',') || 'niets'}; fout: ${diag.fsError || '-'}; wakelock: ${diag.wl || '-'}; video: ${diag.video || '-'}]`;
+};
+setInterval(showHint, 2000);
 ['fullscreenchange', 'webkitfullscreenchange'].forEach((ev) => document.addEventListener(ev, () => { showHint(); fit(); }));
 showHint();
 
@@ -312,16 +319,18 @@ showHint();
 let wakeLock = null;
 async function lockScreen() {
   try {
-    if (!navigator.wakeLock || wakeLock || document.visibilityState !== 'visible') return;
+    if (!navigator.wakeLock) { diag.wl = 'niet ondersteund'; return; }
+    if (wakeLock || document.visibilityState !== 'visible') return;
     wakeLock = await navigator.wakeLock.request('screen');
-    wakeLock.addEventListener('release', () => { wakeLock = null; });
-  } catch { wakeLock = null; /* niet toegestaan of niet ondersteund */ }
+    diag.wl = 'ja';
+    wakeLock.addEventListener('release', () => { wakeLock = null; diag.wl = 'losgelaten'; });
+  } catch (err) { wakeLock = null; diag.wl = 'fout ' + String(err && (err.name || err.message) || err); /* niet toegestaan of niet ondersteund */ }
 }
 function keepAwakeVideo() {
   try {
     const cv = document.createElement('canvas');
     cv.width = cv.height = 16;
-    if (!cv.captureStream) return;
+    if (!cv.captureStream) { diag.video = 'geen captureStream'; return; }
     const g = cv.getContext('2d');
     let n = 0;
     const paint = () => { g.fillStyle = n++ % 2 ? '#050b1a' : '#050b1b'; g.fillRect(0, 0, 16, 16); }; // elke seconde een ander beeld, anders staat de stroom stil
@@ -333,9 +342,9 @@ function keepAwakeVideo() {
     document.body.appendChild(v);
     const play = () => { const p = v.play(); if (p && p.catch) p.catch(() => {}); };
     play();
-    setInterval(() => { paint(); if (v.paused) play(); }, 1000);
+    setInterval(() => { paint(); diag.video = v.paused ? 'pauze' : 'speelt'; if (v.paused) play(); }, 1000);
     for (const ev of ['pointerdown', 'click', 'keydown']) addEventListener(ev, () => { if (v.paused) play(); }, true);
-  } catch { /* geen filmpje mogelijk */ }
+  } catch (err) { diag.video = 'fout ' + String(err && err.message || err); }
 }
 if (!isFrame) {
   lockScreen();
