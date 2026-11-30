@@ -303,6 +303,48 @@ const showHint = () => { hint.style.display = isFrame || fsElement() || new URLS
 ['fullscreenchange', 'webkitfullscreenchange'].forEach((ev) => document.addEventListener(ev, () => { showHint(); fit(); }));
 showHint();
 
+// De tv in slaap laten vallen voorkomen. Twee dingen die een pagina kan doen, want de tv zelf vraagt de browser niets:
+//  1. de Wake Lock API (Chromium): de browser houdt het scherm wakker zolang de pagina zichtbaar is. Het slot vervalt als de pagina even
+//     verborgen wordt, en wordt dan opnieuw gevraagd.
+//  2. een onzichtbaar filmpje dat blijft spelen (de truc van NoSleep.js): een tv telt een lopende video als "er wordt gekeken" en start dan
+//     zijn screensaver niet. We maken het filmpje zelf van een canvas, dus er is geen bestand voor nodig.
+// Beide mislukken stil: dan blijft het scherm zoals het was, en staat de screensaver van de tv zelf nog aan (zie de overdracht).
+let wakeLock = null;
+async function lockScreen() {
+  try {
+    if (!navigator.wakeLock || wakeLock || document.visibilityState !== 'visible') return;
+    wakeLock = await navigator.wakeLock.request('screen');
+    wakeLock.addEventListener('release', () => { wakeLock = null; });
+  } catch { wakeLock = null; /* niet toegestaan of niet ondersteund */ }
+}
+function keepAwakeVideo() {
+  try {
+    const cv = document.createElement('canvas');
+    cv.width = cv.height = 16;
+    if (!cv.captureStream) return;
+    const g = cv.getContext('2d');
+    let n = 0;
+    const paint = () => { g.fillStyle = n++ % 2 ? '#050b1a' : '#050b1b'; g.fillRect(0, 0, 16, 16); }; // elke seconde een ander beeld, anders staat de stroom stil
+    paint();
+    const v = document.createElement('video');
+    v.muted = true; v.loop = true; v.playsInline = true; v.setAttribute('muted', ''); v.setAttribute('playsinline', '');
+    v.style.cssText = 'position:fixed;left:0;top:0;width:2px;height:2px;opacity:.01;pointer-events:none;z-index:-1';
+    v.srcObject = cv.captureStream(1);
+    document.body.appendChild(v);
+    const play = () => { const p = v.play(); if (p && p.catch) p.catch(() => {}); };
+    play();
+    setInterval(() => { paint(); if (v.paused) play(); }, 1000);
+    for (const ev of ['pointerdown', 'click', 'keydown']) addEventListener(ev, () => { if (v.paused) play(); }, true);
+  } catch { /* geen filmpje mogelijk */ }
+}
+if (!isFrame) {
+  lockScreen();
+  document.addEventListener('visibilitychange', lockScreen);
+  addEventListener('pointerdown', lockScreen, true);
+  setInterval(lockScreen, 60000);
+  keepAwakeVideo();
+}
+
 fit();
 tick();
 setInterval(tick, POLL);
