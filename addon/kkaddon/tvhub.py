@@ -763,9 +763,13 @@ class TvHub:
                 async with http.get(url, headers={"User-Agent": "Huisconfig (tv-pagina)"}) as r:
                     if r.status != 200:
                         raise ValueError(f"HTTP {r.status}")
-                    body = await r.content.read(MAX_BODY + 1)
-                    if len(body) > MAX_BODY:
-                        raise ValueError("antwoord te groot")
+                    parts, size = [], 0  # de hele body: `content.read(n)` geeft maar wat er al binnen is
+                    async for chunk in r.content.iter_chunked(16384):
+                        size += len(chunk)
+                        if size > MAX_BODY:
+                            raise ValueError("antwoord te groot")
+                        parts.append(chunk)
+                    body = b"".join(parts)
             self.errors.pop(what, None)
             return body
         except (aiohttp.ClientError, OSError, asyncio.TimeoutError, ValueError) as e:

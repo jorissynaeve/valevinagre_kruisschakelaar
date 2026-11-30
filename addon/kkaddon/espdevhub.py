@@ -147,6 +147,17 @@ class EspError(Exception):
 # ------------------------------------------------------------ pure hulpen: lezen en controleren wat een apparaat meldt
 
 
+async def _read_all(r, limit: int) -> tuple[bytes, bool]:
+    """De hele body van een antwoord, tot `limit` bytes; (body, te_groot). `content.read(n)` geeft maar wat er al binnen is, en een JPEG of lijst komt in meerdere TCP-stukken."""
+    parts, size = [], 0
+    async for chunk in r.content.iter_chunked(16384):
+        size += len(chunk)
+        if size > limit:
+            return b"", True
+        parts.append(chunk)
+    return b"".join(parts), False
+
+
 def parse_proto(raw) -> tuple[int, int] | None:
     m = PROTO_RE.match(raw) if isinstance(raw, str) else None
     return (int(m.group(1)), int(m.group(2))) if m else None
@@ -1362,7 +1373,7 @@ class EspDevHub:
             params["token"] = token
         try:
             async with self._session().post(url, params=params, json=cmds, timeout=aiohttp.ClientTimeout(total=reolink.TIMEOUT)) as r:
-                body = await r.content.read(1 << 20)
+                body, _ = await _read_all(r, 1 << 20)
                 status = r.status
         except (aiohttp.ClientError, asyncio.TimeoutError, OSError) as e:
             raise reolink.ReoError("net", f"geen verbinding met {dev['host']}: {e or 'time-out'}") from None
@@ -1417,13 +1428,13 @@ class EspDevHub:
             params = {"cmd": "Snap", "channel": (dev.get("reo") or {}).get("channel", 0), "rs": str(time.time_ns() % 10**8), "token": st["token"]}
             try:
                 async with self._session().get(url, params=params, timeout=aiohttp.ClientTimeout(total=reolink.TIMEOUT + 4)) as r:
-                    body = await r.content.read(SNAP_MAX + 1)
+                    body, too_big = await _read_all(r, SNAP_MAX)
                     status = r.status
             except (aiohttp.ClientError, asyncio.TimeoutError, OSError) as e:
                 raise reolink.ReoError("net", f"geen verbinding met {dev['host']}: {e or 'time-out'}") from None
+            if too_big:
+                raise reolink.ReoError("http", "de opname is te groot")
             if status == 200 and body[:2] == b"\xff\xd8":
-                if len(body) > SNAP_MAX:
-                    raise reolink.ReoError("http", "de opname is te groot")
                 return body
             if attempt == 0 and (status in (401, 403) or b"login" in body[:400].lower() or b"token" in body[:400].lower()):
                 continue

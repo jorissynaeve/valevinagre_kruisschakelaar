@@ -60,6 +60,19 @@ def test_a_snapshot_is_a_jpeg_and_the_camera_is_not_asked_more_often_than_needed
     asyncio.run(go(Path(__import__("tempfile").mkdtemp())))
 
 
+def test_a_picture_that_arrives_in_pieces_is_read_completely():
+    """De regressie van de zwarte camera op de tv: `content.read(n)` gaf alleen het eerste stuk, dus een paar lijntjes beeld en de rest zwart."""
+    async def go(tmp_path):
+        cam = FakeReolink()
+        cam.snap_body = bytes([255, 216, 255, 224]) + b"JFIF-nep-beeld" * 5000 + bytes([255, 217])  # ~70 KB
+        cam.snap_piece = 1400
+        r, hub, cam, did = await setup(tmp_path, cam=cam)
+        got = await hub.reolink_snapshot(did, max_age=0.0)
+        assert got == cam.snap_body, "%d van %d bytes" % (len(got), len(cam.snap_body))
+        await done(hub, cam)
+    asyncio.run(go(Path(__import__("tempfile").mkdtemp())))
+
+
 def test_several_viewers_share_one_request_to_the_camera():
     async def go(tmp_path):
         r, hub, cam, did = await setup(tmp_path)

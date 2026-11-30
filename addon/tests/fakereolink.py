@@ -5,6 +5,7 @@ en de documentatie van Reolink; er is geen echte camera mee vergeleken.
 Wat een echte camera doet en de add-on moet verdragen: een token dat verloopt (`rspCode` -6, "please login first"), een camera zonder schijnwerper die op `GetWhiteLed`
 een fout geeft (`code` 1, "ability error"), en een aanmelding die faalt.
 """
+import asyncio
 import uuid
 
 from aiohttp import web
@@ -24,6 +25,7 @@ class FakeReolink:
         self.snaps = 0  # aantal opnames dat de camera gaf
         self.snap_params: list[dict] = []  # de parameters van elke opname-aanvraag (er mag nooit een wachtwoord in staan)
         self.snap_body = bytes([255, 216, 255, 224]) + b"JFIF-nep-beeld" * 40 + bytes([255, 217])  # een JPEG begint met FFD8 en eindigt op FFD9
+        self.snap_piece = 0  # > 0: de opname komt in stukjes van zoveel bytes, met een pauze ertussen
         self.runner = None
         self.port = 0
 
@@ -81,6 +83,14 @@ class FakeReolink:
         if r.query.get("token", "") not in self.tokens:
             return web.json_response([{"cmd": "Snap", "code": 1, "error": {"detail": "please login first", "rspCode": -6}}])
         self.snaps += 1
+        if self.snap_piece:  # een echte camera stuurt een JPEG in meerdere TCP-stukken
+            resp = web.StreamResponse(headers={"Content-Type": "image/jpeg", "Content-Length": str(len(self.snap_body))})
+            await resp.prepare(r)
+            for i in range(0, len(self.snap_body), self.snap_piece):
+                await resp.write(self.snap_body[i:i + self.snap_piece])
+                await asyncio.sleep(0.01)
+            await resp.write_eof()
+            return resp
         return web.Response(body=self.snap_body, content_type="image/jpeg")
 
     async def start(self, port=0):
