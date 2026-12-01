@@ -24,7 +24,7 @@ import re
 import socket
 import time
 from collections import OrderedDict, deque
-from datetime import date
+from datetime import date, timedelta
 from pathlib import Path
 
 from aiohttp import web
@@ -43,6 +43,7 @@ MIN_GAP = 1.0  # s: hetzelfde signaal hoogstens zo vaak, ook bij een snel verand
 START_DELAY = 10.0  # s na het starten tot de volledige stand wordt gestuurd
 HEARTBEAT = 60  # s: een signaal zonder verandering wordt zo vaak herhaald
 MAX_SIGNALS = 300
+MIDNIGHT_SKEW = 10  # minuten: zo ver kan de klok van de Miniserver voorlopen op die van de add-on (zie `_read_alarm`)
 DEFAULT_IN_PORT = 47510  # waar de add-on luistert (UDP en HTTP)
 DEFAULT_OUT_PORT = 9100  # waar de Miniserver luistert (zijn virtuele UDP-ingang)
 HOST_RE = re.compile(r"^[A-Za-z0-9.\-]{1,253}$")
@@ -615,7 +616,7 @@ class LoxoneHub:
             if kind == "time":
                 if not isinstance(value, str):
                     raise ModelError("verwacht een tekst met een tijd, bv. Morgen, 6:45")
-                a = lx.parse_alarm(value, self._today())
+                a = self._read_alarm(value)
                 if a:
                     e["min"], e["date"] = a["minutes"], a["date"].isoformat() if a["date"] else None
                     out["result"] = f"tijd {a['minutes'] // 60:02d}:{a['minutes'] % 60:02d}" + (f" op {e['date']}" if e["date"] else "")
@@ -645,6 +646,16 @@ class LoxoneHub:
         self._save_vals()
         self._poke()
         return "ok"
+
+    def _read_alarm(self, text: str) -> dict | None:
+        """`lx.parse_alarm` met de dag van vandaag, behalve vlak voor middernacht: de Miniserver loopt een paar seconden voor op deze klok en meldt om zijn middernacht
+        `Vandaag, 06:45` (de tekst die eerst `Morgen, 06:45` was) terwijl het hier nog 23:59:57 is. Dat is de dag die begint, niet die bijna voorbij is: een `vandaag` met een
+        tijd die vandaag al voorbij is, vlak voor middernacht, telt voor morgen. Anders is de wekker van de nieuwe dag voor de logica onbekend en start hij niet."""
+        today = self._today()
+        a = lx.parse_alarm(text, today)
+        if a and a["date"] == today and self._now_min() >= 24 * 60 - MIDNIGHT_SKEW and a["minutes"] < self._now_min() and lx.RELATIVE_TODAY_RE.search(text):
+            return lx.parse_alarm(text, today + timedelta(days=1))
+        return a
 
     def _now_min(self) -> int:
         n = self.engine.local_now()

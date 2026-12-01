@@ -77,6 +77,7 @@ _DAYS = {"vandaag": 0, "today": 0, "heute": 0, "morgen": 1, "tomorrow": 1, "over
          "za": 5, "zaterdag": 5, "sa": 5, "sat": 5, "saturday": 5, "samstag": 5,
          "zo": 6, "zondag": 6, "su": 6, "sun": 6, "sunday": 6, "so": 6, "sonntag": 6}
 _RELATIVE = {"vandaag", "today", "heute", "morgen", "tomorrow", "overmorgen"}
+RELATIVE_TODAY_RE = re.compile(r"(?<![a-z])(vandaag|today|heute)(?![a-z])", re.IGNORECASE)
 _TIME_RE = re.compile(r"(?<![\d:.])(\d{1,2})\s*[:.hHuU]\s*([0-5]\d)(?::[0-5]\d)?(?![\d])(?:\s*([apAP])\.?[mM]\.?)?")
 _ISO_RE = re.compile(r"(?<!\d)(\d{4})-(\d{1,2})-(\d{1,2})(?!\d)")
 _DMY_RE = re.compile(r"(?<![\d:.])(\d{1,2})[-/](\d{1,2})(?:[-/](\d{2}|\d{4}))?(?![\d:])")

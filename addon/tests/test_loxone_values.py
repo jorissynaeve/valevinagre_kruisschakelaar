@@ -464,3 +464,37 @@ def test_the_kept_time_survives_a_restart_and_a_fresh_start_keeps_nothing(tmp_pa
         assert fresh.value_of("x:wekker") is None, "na een eerste bericht is er niets om vast te houden"
 
     run(go())
+
+
+def test_loxone_midnight_a_few_seconds_early_is_the_new_day_not_the_old_one(tmp_path):
+    """De Miniserver loopt een paar seconden voor: om zijn middernacht meldt hij `Vandaag, 06:45` terwijl het hier nog 23:59:57 is. Dat is de wekker van morgen."""
+    async def go():
+        _, hub = make(tmp_path)
+        alarm(hub)
+        await hub.apply([("wekker", "Morgen, 06:45")])  # de avond ervoor: voor vrijdag
+        hub._now_min = lambda: 23 * 60 + 59
+        await hub.apply([("wekker", "Vandaag, 06:45")])
+        assert hub.vals["wekker"]["date"] == "2026-11-20", "morgen, niet de dag die bijna voorbij is"
+        hub._today = lambda: date(2026, 11, 20)  # middernacht is nu ook hier voorbij
+        hub._now_min = lambda: 6 * 60 + 35
+        assert hub.value_of("x:wekker") == 405, "de wekker van vandaag is bekend: de regel start 10 minuten ervoor"
+        hub._now_min = lambda: 6 * 60 + 44  # Loxone meldt de volgende wekker net voor het afgaan
+        await hub.apply([("wekker", "Morgen, 06:45")])
+        assert hub.value_of("x:wekker") == 405 and hub.in_view()[0]["held"] == "06:45", "en blijft na het afgaan staan"
+
+    run(go())
+
+
+def test_vandaag_in_the_evening_or_with_a_time_still_to_come_stays_today(tmp_path):
+    async def go():
+        _, hub = make(tmp_path)
+        alarm(hub)
+        for now, text, day in ((23 * 60 + 59, "Vandaag, 23:59", "2026-11-19"),  # het kan nog: gewoon vandaag
+                               (22 * 60, "Vandaag, 06:45", "2026-11-19"),  # niet vlak voor middernacht
+                               (23 * 60 + 59, "Morgen, 06:45", "2026-11-20"),  # een wijziging vlak voor middernacht blijft voor morgen
+                               (23 * 60 + 59, "Vandaag, 6:45 uur", "2026-11-20")):
+            hub._now_min = lambda now=now: now
+            await hub.apply([("wekker", text)])
+            assert hub.vals["wekker"]["date"] == day, (now, text)
+
+    run(go())
