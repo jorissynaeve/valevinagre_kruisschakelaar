@@ -124,6 +124,27 @@ body { font-family: "Segoe UI", "Helvetica Neue", Arial, "Noto Sans", sans-serif
 .subrow .s b { display: block; font-size: 30px; font-weight: 600; }
 .subrow .s span { font-size: 20px; color: var(--muted); }
 
+/* auto */
+.cartop { display: flex; align-items: center; gap: 18px; flex: none; margin-top: 2px; }
+.cartop .c { flex: 1; min-width: 0; }
+.cartop .val { font-size: 58px; white-space: nowrap; }
+.cartop .lbl { font-size: 22px; margin-top: 6px; white-space: nowrap; }
+.cartop .sep { height: 70px; align-self: center; }
+.cartop .chg .val { color: var(--green); }
+.carbar { position: relative; height: 26px; border-radius: 13px; margin: 16px 0 0; background: rgba(140, 170, 230, .16); flex: none; }
+.carbar i { position: absolute; left: 0; top: 0; bottom: 0; border-radius: 13px; background: linear-gradient(90deg, #2c9d68, var(--green)); min-width: 0; }
+.carbar.warn i { background: linear-gradient(90deg, #c98a1c, var(--amber)); }
+.carbar.bad i { background: linear-gradient(90deg, #c94a4a, var(--red)); }
+.carbar b { position: absolute; top: -6px; bottom: -6px; width: 4px; margin-left: -2px; border-radius: 2px; background: var(--text); opacity: .85; }
+.car .metrics { margin-top: auto; gap: 12px; }
+.car .metric { padding: 10px 12px; gap: 10px; border-radius: 18px; }
+.car .metric .val { font-size: 30px; overflow: hidden; text-overflow: ellipsis; }
+.car .metric .lbl { font-size: 19px; margin-top: 2px; }
+.car .metric .ic { width: 32px; height: 32px; }
+.car .metrics.n3 .ic { display: none; } /* drie naast elkaar zijn te smal voor een pictogram */
+.car .metrics.n3 .metric { padding: 10px 14px; }
+.car .metrics.n3 .val { font-size: 26px; }
+
 /* ophaalkalender */
 .waste .list { display: flex; flex-direction: column; gap: 10px; flex: 1; justify-content: center; }
 .pick { display: flex; align-items: center; gap: 16px; padding: 6px 16px; border-radius: 18px; background: rgba(4, 10, 24, .38); border: 1px solid rgba(120, 165, 255, .10); }

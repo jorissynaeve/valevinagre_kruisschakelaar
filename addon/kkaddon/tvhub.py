@@ -8,6 +8,7 @@ hem als het dashboard. Wat erop staat, kies je hier:
   tegels      tot 3 tegels met een titel en tot 4 meetwaarden (een zwembad, een kelder, ...), met een grafiek van één waarde
   klimaat     tot 4 temperaturen (de eerste twee groot), met een grafiek van twee waarden
   ophaalkalender  een `calendar.*`-entiteit; zonder kalender staat de plaats gereserveerd
+  auto        een elektrische auto: batterij, actieradius, laden (vermogen, resterende tijd, limiet) en tot 3 meetwaarden (slot, kilometerstand, ...)
   chips       tot 5 standen onderaan (eco-modus, alarm, ...), en een "volgende afspraak" uit een kalender
   meldingen   entiteiten die aan zijn geven "Let op" in de kop
 
@@ -52,8 +53,8 @@ log = logging.getLogger("kk.tv")
 
 STATIC = Path(__file__).parent / "static" / "tv"
 ICON_NAMES = ("dot sun moon cloud partly rain pour snow bolt fog wind drop flask power pump home thermo flake fan cal bin leaf lock unlock bell door check warn solar "
-              "battery zap waves flame car water gauge").split()  # zoals ICONS in static/tv/display.js (een test bewaakt dat)
-MAX_TILES, MAX_ROWS, MAX_CHIPS, MAX_ALERTS, MAX_CAMERAS = 3, 4, 5, 20, 4
+              "battery zap waves flame car water gauge plug").split()  # zoals ICONS in static/tv/display.js (een test bewaakt dat)
+MAX_TILES, MAX_ROWS, MAX_CHIPS, MAX_ALERTS, MAX_CAMERAS, MAX_CAR_ROWS = 3, 4, 5, 20, 4, 3
 HISTORY_HOURS = 12.0
 KEEP = 13 * 60  # meetpunten per bron (een per minuut)
 SAMPLE_EVERY = 60.0
@@ -61,6 +62,10 @@ FORECAST_EVERY = 900.0
 CALENDAR_EVERY = 1800.0
 ON_STATES = {"on", "true", "home", "open", "unlocked", "active", "playing", "heat", "cool", "auto", "armed_home", "armed_away", "armed_night", "armed_vacation", "1"}
 BAD_STATES = {"unavailable", "unknown", "none", ""}
+# De stand van het laden van een auto (bv. MySkoda: charging, ready_for_charging, conserving, connect_cable); wat we niet kennen, geeft geen woord
+CHARGING_STATES = {"charging", "charging_ac", "charging_dc", "charge", "laden"}
+PLUGGED_STATES = {"ready_for_charging", "conserving", "charged", "fully_charged", "charging_completed", "completed", "plugged_in", "connected"}
+UNPLUGGED_STATES = {"connect_cable", "not_ready_for_charging", "disconnected", "unplugged", "not_connected"}
 SRC_RE = re.compile(rf"^({ENTITY_RE.pattern[1:-1]}|{SOURCE_RE.pattern[1:-1]})$")
 DISPLAY_FILES = {"display.css": "text/css", "display.js": "application/javascript"}
 WX_EVERY = 60.0  # s: het weerstation
@@ -150,6 +155,7 @@ def defaults() -> dict:
             "weather_json": {"url": "", "temp": "outTemp_C", "pressure": "barometer_mbar", "humidity": "outHumidity", "rain_total": "rainTotal", "max_age": 60},
             "energy": {"consumption": "", "max": 5.0, "solar": "", "battery": "", "battery_kwh": "", "grid": "", "units": {"consumption": "", "solar": "", "grid": ""}},
             "tiles": [], "climate": {"title": "Temperaturen", "rows": [], "chart": []},
+            "car": {"title": "Auto", "battery": "", "range": "", "charging": "", "plugged": "", "power": "", "power_unit": "", "remaining": "", "target": "", "rows": []},
             "cameras": [], "waste": {"on": True, "calendar": "", "ics": "", "days": 21}, "chips": [], "next": {"label": "Volgende afspraak:", "calendar": ""}}
 
 
@@ -183,6 +189,9 @@ def clean(b: dict, token: str) -> dict:
     c = b.get("climate") if isinstance(b.get("climate"), dict) else {}
     out["climate"] = {"title": _text(c.get("title"), 30, "klimaat titel") or "Temperaturen", "rows": [_row(r, "temperatuur") for r in _list(c.get("rows"), MAX_ROWS, "temperaturen")],
                       "chart": [_src(x, "klimaat grafiek") for x in _list(c.get("chart"), 2, "grafiek") if x]}
+    ca = b.get("car") if isinstance(b.get("car"), dict) else {}
+    out["car"] = {"title": _text(ca.get("title"), 30, "auto titel") or "Auto", **{k: _src(ca.get(k), f"auto {k}") for k in ("battery", "range", "charging", "plugged", "power", "remaining", "target")},
+                  "power_unit": _power_unit(ca.get("power_unit"), "auto eenheid vermogen"), "rows": [_row(r, "auto meetwaarde") for r in _list(ca.get("rows"), MAX_CAR_ROWS, "auto meetwaarden")]}
     out["cameras"] = []
     for c_ in _list(b.get("cameras"), MAX_CAMERAS, "camera's"):
         if isinstance(c_, dict) and c_.get("device"):
@@ -642,6 +651,40 @@ class TvHub:
         when = f"{start:%H:%M}" if timed and start.date() == now.date() else f"{start:%d/%m}" + (f" {start:%H:%M}" if timed else "")
         return {"label": n["label"], "text": f"{str(ev.get('summary') or '').strip()[:40]} {when}".strip()}
 
+    def _car(self) -> dict | None:
+        """De auto: de lading en de actieradius, en tijdens het laden het vermogen, de resterende tijd en de limiet. Zonder batterij of actieradius is er geen tegel.
+        Of hij laadt, volgt uit de gekozen bron: een stand (`charging`), een aan/uit of een vermogen boven nul. Of hij aan de kabel hangt, uit een eigen bron of uit de stand."""
+        c = self.cfg["car"]
+        if not (c["battery"] or c["range"]):
+            return None
+        pct = self.read(c["battery"])[0]
+        rng, runit, _t, _a = self.read(c["range"])
+        cv, _cu, ctext, _ca = self.read(c["charging"])
+        word = (ctext or "").lower()
+        charging = word in CHARGING_STATES or self._on(ctext) or (cv is not None and cv > 0)
+        pv, _pu, ptext, _pa = self.read(c["plugged"])
+        if ptext is not None:
+            plugged: bool | None = self._on(ptext) or (pv is not None and pv > 0)
+        else:
+            plugged = True if word in PLUGGED_STATES else False if word in UNPLUGGED_STATES else None
+        status = "Laadt" if charging else "" if plugged is None else "Aangesloten" if plugged else "Niet aangesloten"
+        power = None
+        if charging and c["power"]:
+            v, unit = self.kw(c["power"], c["power_unit"])
+            power = {"value": v, "unit": unit} if v is not None and v > 0 else None
+        eta = ""
+        if charging and c["remaining"]:
+            v, unit, _t2, _a2 = self.read(c["remaining"])
+            if v is not None and v > 0:
+                u = unit.strip().lower()
+                mins = round(v * 60 if u in ("h", "hr", "u", "uur") else v / 60 if u in ("s", "sec") else v)
+                if 0 < mins < 100 * 60:
+                    eta = "nog " + (f"{mins // 60}u {mins % 60:02d}" if mins >= 60 else f"{mins} min")
+        tv = self.read(c["target"])[0]
+        return {"title": c["title"], "pct": None if pct is None else max(0.0, min(100.0, pct)), "range": {"value": rng, "unit": runit or "km"} if c["range"] else None,
+                "charging": charging, "status": status, "power": power, "eta": eta, "target": tv if tv is not None and 0 < tv <= 100 else None,
+                "rows": [self._row(r) for r in c["rows"]]}
+
     def _camera_name(self, c: dict) -> str:
         dev = (self.espdev.devices.get(c["device"]) if self.espdev else None) or {}
         return c["label"] or str(dev.get("name") or "Camera")
@@ -691,7 +734,7 @@ class TvHub:
                 shown, tone = (ch["on_text"] or "Aan") if on else (ch["off_text"] or "Uit"), ("on" if on else "")
             chips.append({"label": ch["label"] or attrs.get("friendly_name") or ch["source"], "text": shown, "icon": ch["icon"] or "dot", "on": on, "tone": tone})
         return {"title": c["title"], "now": int(time.time()), "tz": getattr(tz, "key", "") or "", "photo": c["photo"], "status": status, "weather": self._weather(),
-                "energy": self._energy(), "cameras": [{"n": i, "label": self._camera_name(cam)} for i, cam in enumerate(c["cameras"])], "tiles": tiles, "climate": climate, "waste": self._waste(), "chips": chips, "next": self._next()}
+                "energy": self._energy(), "car": self._car(), "cameras": [{"n": i, "label": self._camera_name(cam)} for i, cam in enumerate(c["cameras"])], "tiles": tiles, "climate": climate, "waste": self._waste(), "chips": chips, "next": self._next()}
 
     # ------------------------------------------------------------ verversen op de achtergrond
 
@@ -945,7 +988,7 @@ class TvHub:
         if self.ha:
             for ent, (state, attrs) in sorted(self.ha.states.items()):
                 if ent.split(".")[0] in ("sensor", "binary_sensor", "weather", "calendar", "input_boolean", "switch", "climate", "alarm_control_panel", "lock",
-                                         "person", "input_number", "number", "cover", "fan", "light", "sun", "input_select", "select"):
+                                         "person", "input_number", "number", "cover", "fan", "light", "sun", "input_select", "select", "device_tracker"):
                     ha.append([ent, str(attrs.get("friendly_name") or ent), str(attrs.get("unit_of_measurement") or ""), state])
         cams = [[did, str(dev.get("name") or did)] for did, dev in sorted((self.espdev.devices if self.espdev else {}).items()) if dev.get("driver") == "reolink"]
         addon = [[o["ref"], f"{b['name']} · {o['label']}", str(o.get("unit") or ""), "" if o.get("value") is None else str(o["value"])]

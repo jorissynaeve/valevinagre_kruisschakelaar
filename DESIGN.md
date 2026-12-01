@@ -1122,3 +1122,11 @@ Code: `accesshub.py`, `static/access.js`, routes `/api/access` in `web.py`, `tes
 - **Het recht**: `CONTROL_MOUSE_AND_KEYBOARD` staat nu in het manifest. Een bestaande koppeling heeft het niet (de tv geeft rechten bij het koppelen); de client onthoudt de fout (`click_error`) en de zijbalk zegt hoe het op te lossen is.
 - **Getest**: `test_tvext.py`, `test_tvics.py` en `test_lgfs.py` (tegen een nagebootste tv en een nagebootst weerstation over echte HTTP), het weerstation van de gebruiker zelf, en de upload van zijn echte ICS-bestand (47 ophalingen, 39 komende) via het tabblad. **Niet getest**: de klik via de aanwijzer-socket op de echte tv (de koppeling met het nieuwe recht werd op de tv geweigerd of niet bevestigd) en een ICS-link (de gebruiker heeft er geen; het bestand is getest).
 
+## 50. Een elektrische auto op de tv-pagina (0.61)
+
+- **Waarom een eigen tegel**: een auto past met batterij, actieradius en laadstand niet in de algemene tegel (geen balk, geen laadlimiet, geen "laadt"-woord). De tegel krijgt een vaste vorm en de gebruiker kiest alleen bronnen (`car` in `tv.json`); er is geen merk in de code, dus elke auto die als HA-entiteiten bestaat werkt.
+- **Laden uit één bron, tolerant**: `_car()` neemt aan dat de auto laadt bij een stand `charging`/`charging_ac`/`charging_dc`, bij een aan/uit-stand (`ON_STATES`) of bij een getal boven nul (een laadvermogen). Aan de kabel: een eigen bron als die er is, anders de stand van het laden (`ready_for_charging`, `conserving` ... aangesloten; `connect_cable` ... niet aangesloten); een onbekende stand geeft geen woord. Vermogen en resterende tijd tonen alleen tijdens het laden; de tijd wordt uit minuten, uren of seconden omgerekend.
+- **Plaats**: de onderste rij heeft drie plaatsen; de auto staat na tegel 1 en Temperaturen, vóór de ophaalkalender, en verdringt die dus als alles gekozen is (zoals Temperaturen leeg laten of de kalender uitzetten dat oplost).
+- **Nieuw**: pictogram `plug`, en `device_tracker` in de bronnen (thuis/onderweg als meetwaarde).
+- **Getest**: `test_tvcar.py` (de stand van laden, kabel, tijd, eenheden, onbekend, validatie, geen lekken) en de opmaak in een headless Edge met voorbeeldgegevens (`?demo=1`). **Niet getest**: een echte auto of de MySkoda-integratie; de woorden voor de laadstand komen uit het geheugen van de bibliotheek en zijn bewust tolerant.
+

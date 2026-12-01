@@ -45,6 +45,7 @@ const ICONS = {
   moonz: '<path d="M20 14.2A8.2 8.2 0 0 1 9.8 4 8.2 8.2 0 1 0 20 14.2z"/>',
   flame: '<path d="M12 21a6.5 6.5 0 0 0 6.5-6.5c0-4-3-5.5-3.5-9.5-2.5 1.5-4 4-4.2 6.2-1.2-.5-1.8-1.6-2-2.8C6.800 10 5.500 12 5.500 14.500A6.500 6.500 0 0 0 12 21z"/>',
   car: '<path d="M4 15.5v-3.2l2-4.3h12l2 4.3v3.2zM4 15.5v2.5M20 15.5v2.5M7.5 12.5h.01M16.5 12.5h.01M4.5 12.3h15"/>',
+  plug: '<path d="M9 3v5M15 3v5M6.5 8h11v3.5a5.5 5.5 0 0 1-11 0zM12 17v4"/>',
   water: '<path d="M12 3.2s6 6.1 6 10.6a6 6 0 0 1-12 0C6 9.3 12 3.2 12 3.2z"/><path d="M9.5 14.2a2.6 2.6 0 0 0 2.2 2.6"/>',
 };
 const ic = (n, s = 32) => `<svg class="ic" viewBox="0 0 24 24" width="${s}" height="${s}" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">${ICONS[n] || ICONS.dot}</svg>`;
@@ -211,6 +212,21 @@ function tileWaste(w, d) {
   return `<section class="card waste"><h2>${ic('bin', 40)}Ophaalkalender</h2><div class="list">${rows}</div></section>`;
 }
 
+// De auto: batterij (met de laadlimiet als streepje), actieradius, tijdens het laden vermogen en resterende tijd, en tot 3 meetwaarden.
+function tileCar(c) {
+  if (!c) return '';
+  const pct = c.pct, lvl = pct == null ? '' : pct < 15 ? 'bad' : pct < 30 ? 'warn' : '';
+  const tag = c.status ? `<span class="tag ${c.charging ? 'up' : ''}">${esc(c.status)}</span>` : '';
+  const cols = [`<div class="c">${val(pct, '%', 0)}<div class="lbl">Batterij</div></div>`,
+    c.range && `<div class="c">${val(c.range.value, c.range.unit, 0)}<div class="lbl">Actieradius</div></div>`,
+    c.charging && c.power && `<div class="c chg">${val(c.power.value, c.power.unit, 1)}<div class="lbl">${esc(c.eta || 'Laadvermogen')}</div></div>`]
+    .filter(Boolean).join('<div class="sep"></div>');
+  const bar = `<div class="carbar ${lvl} ${c.charging ? 'chg' : ''}"><i style="width:${pct == null ? 0 : pct}%"></i>${c.target != null ? `<b style="left:${c.target}%"></b>` : ''}</div>`;
+  return `<section class="card car"><h2>${ic(c.charging ? 'plug' : 'car', 40)}${esc(c.title || 'Auto')}${tag}</h2>
+    <div class="cartop">${cols}</div>${bar}
+    ${(c.rows || []).length ? `<div class="metrics n${Math.min(c.rows.length, 3)}">${c.rows.slice(0, 3).map(metric).join('')}</div>` : ''}</section>`;
+}
+
 const chip = (c) => `<div class="chip ${c.tone || (c.on ? 'on' : '')}"><div class="ico">${ic(c.icon || 'dot', 34)}</div><div><b>${esc(c.label)}</b><span>${esc(c.text)}</span></div></div>`;
 
 // ---------------------------------------------------------------- pagina
@@ -224,7 +240,7 @@ function render(d) {
     ${w ? `<div class="now">${ic(wi || 'thermo', 52)}<div><div class="t">${num(w.temp, 0)}°C</div>${w.feels != null ? `<div class="f">Voelt aan: ${num(w.feels, 0)}°C</div>` : ''}</div></div>` : ''}</div>`;
   const r1 = [tileEnergy(d.energy, now, tz), tileHero(d), tileWeather(w, d)].filter(Boolean);
   const tiles = (d.tiles || []).map((t) => tileSensors(t, now, tz));
-  const r2 = [tiles[0], tileClimate(d.climate, now, tz), tileWaste(d.waste, d), ...tiles.slice(1)].filter(Boolean).slice(0, 3);
+  const r2 = [tiles[0], tileClimate(d.climate, now, tz), tileCar(d.car), tileWaste(d.waste, d), ...tiles.slice(1)].filter(Boolean).slice(0, 3);
   const cols = (n) => (n === 3 ? '1.05fr 1fr 0.95fr' : `repeat(${n}, 1fr)`);
   const chips = (d.chips || []).slice(0, 5).map(chip).join('');
   const next = d.next ? `<div class="chip next"><div class="ico">${ic('cal', 34)}</div><div><b>${esc(d.next.label || 'Volgende')}</b><span>${esc(d.next.text)}</span></div></div>` : '';
@@ -255,6 +271,8 @@ const DEMO = (() => {
     climate: { title: 'Temperaturen', rows: [{ label: 'Woonkamer', value: 20.5, unit: '°C', icon: 'home' }, { label: 'Slaapkamer', value: 18, unit: '°C', icon: 'thermo' }, { label: 'Gewenst', value: 22, unit: '°C', icon: 'flake' }, { label: 'Ventilatie', text: 'Auto', icon: 'fan' }],
       series: [series((x) => 19 + 1.5 * Math.sin(x * 6)), series((x) => 7 + 5 * Math.sin(x * 4))] },
     waste: { configured: true, today: new Date().toISOString().slice(0, 10), items: [{ date: new Date(Date.now() + 864e5).toISOString().slice(0, 10), label: 'PMD', days: 1 }, { date: new Date(Date.now() + 4 * 864e5).toISOString().slice(0, 10), label: 'Restafval', days: 4 }, { date: new Date(Date.now() + 9 * 864e5).toISOString().slice(0, 10), label: 'GFT', days: 9 }] },
+    car: { title: 'Enyaq', pct: 68, range: { value: 287, unit: 'km' }, charging: true, status: 'Laadt', power: { value: 7.4, unit: 'kW' }, eta: 'nog 1u 20', target: 80,
+      rows: [{ label: 'Thuis', text: 'Thuis', icon: 'home', tone: 'on' }, { label: 'Slot', text: 'Vergrendeld', icon: 'lock', tone: 'on' }, { label: 'Kilometerstand', value: 18420, unit: 'km', dec: 0, icon: 'gauge' }] },
     chips: [{ label: 'Eco modus', text: 'Actief', icon: 'leaf', on: true }, { label: 'Nachtmodus', text: 'Uit', icon: 'moon' }, { label: 'Alarm', text: 'Uit', icon: 'lock' }, { label: 'Deurbel', text: 'Geen meldingen', icon: 'bell' }],
     next: { label: 'Volgende activiteit:', text: 'Zwembadpomp 22:00' },
     cameras: new URLSearchParams(location.search).get('cam') ? [{ n: 0, label: 'Voortuin' }] : [],

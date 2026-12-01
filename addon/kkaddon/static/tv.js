@@ -10,7 +10,7 @@ let TVSAVING = 0;
 const TV_ICONS = { dot: 'punt', sun: 'zon', moon: 'maan', cloud: 'wolk', partly: 'half bewolkt', rain: 'regen', pour: 'zware regen', snow: 'sneeuw', bolt: 'bliksem', fog: 'mist', wind: 'wind',
   drop: 'druppel', flask: 'maatkolf', power: 'aan/uit', pump: 'pomp', home: 'huis', thermo: 'thermometer', flake: 'koelen', fan: 'ventilator', cal: 'kalender', bin: 'afval', leaf: 'blad',
   lock: 'slot', unlock: 'open slot', bell: 'bel', door: 'deur', check: 'vinkje', warn: 'waarschuwing', solar: 'zonnepanelen', battery: 'batterij', zap: 'stroom', waves: 'water', flame: 'vlam',
-  car: 'auto', water: 'water (druppel)', gauge: 'meter' };
+  car: 'auto', water: 'water (druppel)', gauge: 'meter', plug: 'stekker' };
 const TV_ROW = () => ({ label: '', source: '', icon: '', unit: '', dec: 1, on_text: '', off_text: '' });
 
 async function loadTv() {
@@ -150,6 +150,13 @@ function viewTvBody() {
         <div class="sub">Een bron in W wordt omgerekend naar kW. <b>Een waarde van Loxone heeft geen eenheid</b>: kies W of kW bij de bron (de lijst bevat die als <i>Loxone · naam</i>; je maakt ze aan bij Instellingen → Loxone → <i>Een waarde van Loxone gebruiken</i>, soort <i>getal</i>). De grafiek toont de laatste 12 uur van verbruik en zonnepanelen, uit de geschiedenis van HA aangevuld met wat de add-on zelf meet; bij een waarde van Loxone bouwt ze zich op vanaf het opstarten.</div></div>
       <div class="card"><h3>Tegels</h3><div class="sub">Tot 3 eigen tegels, bv. een zwembad, een kelder of een serre: een titel, tot 4 meetwaarden en een grafiek van één waarde. De onderste rij heeft plaats voor 3 tegels: <b>tegel 1</b>, <b>Temperaturen</b> en de <b>ophaalkalender</b>, en daarna de overige tegels voor zover er plaats is. Zet Temperaturen leeg of de ophaalkalender uit om plaats te maken.</div>${tiles}
         <div class="row"><button class="btn small" type="button" data-tvact="addtile" ${(c.tiles || []).length >= 3 ? 'disabled' : ''}>+ Tegel</button></div></div>
+      <div class="card"><h3>Auto</h3>
+        <div class="sub">Een elektrische auto (bv. de Škoda uit de integratie <i>MySkoda</i>): een tegel met de batterij, de actieradius en, tijdens het laden, het vermogen en de resterende tijd. Hij staat in de onderste rij na <b>tegel 1</b> en <b>Temperaturen</b>, vóór de ophaalkalender; zet Temperaturen leeg of de ophaalkalender uit om plaats te maken. Er verschijnt niets zolang <i>Batterij</i> en <i>Actieradius</i> leeg zijn.</div>
+        <div class="row">${tvIn('Titel', 'car.title', { w: 160, max: 30, ph: 'Auto' })}${tvSrc('Batterij (%)', 'car.battery')}${tvSrc('Actieradius (km)', 'car.range')}${tvSrc('Laadlimiet (%, mag leeg)', 'car.target')}</div>
+        <div class="row">${tvSrc('Laden (de stand, aan/uit of het vermogen)', 'car.charging')}${tvSrc('Aan de kabel (mag leeg)', 'car.plugged')}</div>
+        <div class="row">${tvSrc('Laadvermogen (mag leeg)', 'car.power')}${tvUnit('car.power_unit')}${tvSrc('Resterende laadtijd (mag leeg)', 'car.remaining')}</div>
+        <div class="sub">Het laden volgt uit de bron die je kiest: een stand <code>charging</code>, een aan/uit of een vermogen boven nul. <i>Aan de kabel</i> is een aan/uit (bv. <i>laadkabel aangesloten</i>); zonder dat leest de pagina het uit de stand van het laden (<code>ready_for_charging</code>, <code>connect_cable</code>, ...). De resterende tijd in minuten of uren wordt <i>nog 1u 20</i>.</div>
+        <div><label>Meetwaarden onder de batterij (bv. het slot, thuis of onderweg, de kilometerstand)</label>${tvRows('car.rows', 3, { ph: 'bv. Kilometerstand' })}</div></div>
       <div class="card"><h3>Temperaturen</h3>
         <div class="row">${tvIn('Titel', 'climate.title', { w: 200, max: 30 })}${tvSrc('Grafiek 1', 'climate.chart.0')}${tvSrc('Grafiek 2', 'climate.chart.1')}</div>
         ${tvRows('climate.rows', 4, { ph: 'bv. Woonkamer' })}<div class="sub">De eerste twee staan groot, de volgende twee kleiner.</div></div>
@@ -274,6 +281,6 @@ document.addEventListener('change', (ev) => {
     ch[i] = v;
     TV.config.climate.chart = ch.filter((x) => x);
   } else tvSet(p, v);
-  if (t.dataset.re || p.endsWith('.source') || /^(energy|weather|waste\.calendar|next\.calendar|alerts|tiles\.\d+\.(tag|chart))/.test(p)) tvDraw(); // de stand van de gekozen bron
+  if (t.dataset.re || p.endsWith('.source') || /^(energy|car\.(?!rows)|weather|waste\.calendar|next\.calendar|alerts|tiles\.\d+\.(tag|chart))/.test(p)) tvDraw(); // de stand van de gekozen bron
   tvSoon();
 });

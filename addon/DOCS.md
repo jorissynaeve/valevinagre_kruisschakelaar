@@ -289,6 +289,13 @@ het wanneer jij dat wilt en haalt het weg zodra er gekeken wordt.
   daarom naast de bron **W** of **kW** (*automatisch* neemt kW aan), bij een tegel of temperatuur typ je de eenheid. Zolang Loxone nog niets stuurde, is de waarde onbekend
   (een streepje) en geen nul; de grafiek van zo'n waarde bouwt zich op vanaf het opstarten. Een getal toont de waarde met zijn eenheid; een stand (aan/uit, open/dicht) toont een woord, met eigen
   teksten bij *tekst bij aan* en *tekst bij uit*. Onbekend toont een streepje, geen nul.
+* **Auto**: een elektrische auto (bv. een Škoda via de HA-integratie *MySkoda*) krijgt een eigen tegel in de onderste rij, na *tegel 1* en *Temperaturen* en vóór de
+  *Ophaalkalender* (zet Temperaturen leeg of de ophaalkalender uit om plaats te maken). Hij toont de **batterij** als balk met een streepje bij de laadlimiet, de
+  **actieradius** en, tijdens het laden, het **vermogen** en de **resterende tijd** (*nog 1u 20*), met *Laadt*, *Aangesloten* of *Niet aangesloten* rechtsboven; onder 30 % wordt de balk
+  oranje, onder 15 % rood. Daaronder tot drie meetwaarden naar keuze (het slot, thuis of onderweg via een `device_tracker`, de kilometerstand, ...). Kies op het tabblad alleen
+  *Batterij* en/of *Actieradius*; de rest mag leeg. *Laden* volgt uit de bron die je kiest: een stand `charging`, een aan/uit of een vermogen boven nul. Zonder eigen bron voor *Aan de kabel*
+  leest de pagina het uit de stand van het laden (`ready_for_charging`, `connect_cable`, ...). Een vermogen in W wordt kW; een resterende tijd mag in minuten, uren of seconden zijn.
+  De entiteiten van jouw auto heb ik niet gezien: controleer onder elk veld de naam en de stand die de pagina toont.
 * **Camera's**: een **Reolink-camera** (die je als apparaat hebt toegevoegd: *+ Module → Zelfbouw, ESPHome en Hue → Reolink*) staat in het midden van de pagina, op de plaats van
   de begroeting. Het is geen film maar een **opname die elke 2 seconden ververst**: de add-on vraagt hem aan de camera (`cmd=Snap`, met het token van de koppeling) en geeft
   hem door via het adres met het geheim. De inloggegevens van de camera komen dus nooit bij de tv. Meer kijkers delen één opname, zodat de camera niet vaker dan eens per
