@@ -461,3 +461,44 @@ def test_the_charge_time_runs_on_from_the_session_while_the_charger_reports_zero
     assert hub.view("lader", "hoofdhuis")["time"] == "01:02:05", "de laadpaal blijft op 0 staan: de add-on telt zelf"
     t.values["120"] = "01:02:00"
     assert hub.view("lader", "hoofdhuis")["time"] == "01:02:00", "meldt de laadpaal wel een tijd, dan geldt die"
+
+
+def test_the_ended_session_stays_on_the_card_for_two_hours(tmp_path):
+    hub, t, clock = make(tmp_path)
+    hub.start("lader", hub.who_peer("hoofdhuis"))
+    t.values["101"] = "charing"
+    hub.tick()
+    clock.t += 3900
+    t.values["25"] = 14.0
+    hub.tick()
+    hub.stop("lader", hub.who_peer("hoofdhuis"))
+    t.values["101"] = "connect"
+    last = {"time": "1:05", "energy": 4.0, "cost": 1.0}
+    assert hub.view("lader", None)["last"] == last and hub.view("lader", "hoofdhuis")["last"] == last
+    assert "last" not in hub.view("lader", "garage"), "een ander huis ziet de sessie niet"
+    c, v = {"charger": "k:lader"}, hub.view("lader", None)
+    rows = {r["name"]: r["value"] for r in cards.charger_preview(c, v)[1:]}
+    assert rows == {"Laadtijd": "1:05", "Geladen": "4.00 kWh", "Prijs": "€ 1.00"}
+    t.online = False
+    assert hub.view("lader", None)["last"] == last, "ook als de laadpaal daarna offline is"
+    t.online = True
+    clock.t += 7199
+    assert hub.view("lader", None)["last"] == last
+    clock.t += 1
+    assert "last" not in hub.view("lader", None)
+    assert cards.charger_part(c, hub.view("lader", None), "energy", cards.WORDS["nl"], "nl")["value"] == "—"
+
+
+def test_a_new_session_replaces_the_ended_one_and_a_failed_start_does_not(tmp_path):
+    hub, t, clock = make(tmp_path)
+    hub.start("lader", hub.who_self())
+    t.values["101"] = "charing"
+    hub.tick()
+    t.values["25"] = 12.0
+    hub.stop("lader", hub.who_self())
+    t.values["101"] = "connect"
+    hub.start("lader", hub.who_self())
+    assert "last" not in hub.view("lader", None), "tijdens een sessie alleen die van nu"
+    clock.t += 200
+    hub.tick()
+    assert hub.log[-1]["reason"] == "niet gestart" and hub.view("lader", None)["last"]["energy"] == 2.0

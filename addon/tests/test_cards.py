@@ -160,7 +160,7 @@ def test_the_charger_rows(tmp_path):
     assert live.value("kk.laadpaal__run", "nl")["name"] == "iets_nieuws", "een onbekende stand tonen we zoals ze komt"
     assert live.press("kk.laadpaal__run", "button", None) is True and t.sent[-1] == ("124", "CloseCharging")
     assert hub.log[-1]["kwh"] == 2.5 and hub.log[-1]["cost"] == 0.5 and hub.log[-1]["name"] == "Dit huis"
-    assert live.value("kk.laadpaal__price", "nl")["value"] == "—"
+    assert live.value("kk.laadpaal__price", "nl")["value"] == "€ 0.50", "na de sessie blijft ze nog even staan (test_charge)"
     blank = Model()
     blank.add_card("charger")
     assert cards.Live(blank, charge=hub).value("kk.laadpaal__run", "nl")["name"] == "Geen laadpaal gekozen"

@@ -103,16 +103,18 @@ def charger_part(c: dict, v: dict | None, part: str, w: dict, lang: str) -> dict
             return {"kind": "text", "value": "—"}
         return {"kind": "number", "value": f"{int(v['amps'])}|{int(v['amp_min'])}|{int(v['amp_max'])}", "text": f"{int(v['amps'])} A"}
     mine = v is not None and v.get("online") and v.get("phase") in ("mine", "other")
+    last = v.get("last") if v else None  # geen sessie bezig, maar er eindigde er net een (chargehub.RECENT): die waarden, in de gewone kleur
+    shown = last or (v if mine else {})
     if v is not None and v.get("online") and v.get("phase") == "busy" and part in ("time", "energy", "price"):
         return {"kind": "text", "value": w["busy_val"], "glyph": "-", "color": CHARGE_COLOR}  # geen gegevens van een ander, maar ook geen kaal streepje
     if part == "time":
-        t = v.get("time") if mine else None
+        t = shown.get("time")
         return {"kind": "text", "value": _clean(t) if t not in (None, "") else "—", "glyph": _glyph_time(t) if t not in (None, "") else "-", **({"color": CHARGE_COLOR} if mine else {})}
     if part == "energy":
-        e = v.get("energy") if mine else None
+        e = shown.get("energy")
         return {"kind": "text", "value": f"{e:.2f} kWh" if e is not None else "—", "glyph": _glyph_num(e) if e is not None else "-", **({"color": CHARGE_COLOR} if mine else {})}
     if part == "price":
-        cost = v.get("cost") if mine else None
+        cost = shown.get("cost")
         return {"kind": "text", "value": f"€ {cost:.2f}" if cost is not None else "—", "glyph": _glyph_num(cost) if cost is not None else "-", **({"color": CHARGE_COLOR} if mine else {})}
     return {"kind": "text", "value": ""}
 

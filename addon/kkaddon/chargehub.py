@@ -55,6 +55,7 @@ MAX_LOG = 500
 MAX_IMPORTED = 300
 START_GRACE = 180.0  # s: na een start wachten tot de laadpaal echt laadt; anders is het niet gelukt
 END_AFTER = 20.0  # s: zolang de laadpaal niet meer laadt voor de sessie eindigt (een korte hapering is geen einde)
+RECENT = 7200.0  # s: zo lang na het einde blijft de afgelopen sessie op de kaart staan
 SETTLE = 900.0  # s: een laadpaal die het totaal van de beurt pas na afloop meldt (Feyree): zo lang wachten we er na het einde nog op
 ONCE = "charge_energy_once"  # code van het datapunt "energie laatste beurt": constant tijdens de sessie, het nieuwe totaal komt erna
 LIVE = "DeviceKwh"  # code van het datapunt van de Feyree dat "Energie totaal" heet maar de kWh van de huidige beurt telt (op 0 na het loskoppelen)
@@ -469,7 +470,7 @@ class ChargeHub:
         if phase == "busy":
             return {**base, "phase": "busy", "act": None}
         if not online:
-            return {**base, "phase": phase, "act": None}
+            return self._with_last({**base, "phase": phase, "act": None}, cid, viewer)
         out = {**base, "phase": phase, "status": self.status_value(c), "charging": self.charging(c), "act": None, "time": None, "energy": None, "cost": None}
         if s is None:
             out["act"] = "start" if self.can_start(c) and c["target"]["dp"] and c["target"]["on"] else None
@@ -480,7 +481,19 @@ class ChargeHub:
                        cost=None if kwh is None else round(kwh * self.tariff(c), 2), since=int(s["start"]))
             if phase == "other":
                 out["by"] = s["name"]
-        return out
+        return self._with_last(out, cid, viewer)
+
+    def _last(self, cid: str, viewer: str | None) -> dict | None:
+        """De sessie die minder dan RECENT geleden eindigde, voor de kaart. Alleen de laatste telt, en een andere installatie ziet ze alleen als het haar eigen sessie was."""
+        e = max((e for e in self.log if e["charger"] == cid and e["reason"] != "niet gestart"), key=lambda e: e["end"], default=None)
+        if e is None or self._clock() - e["end"] >= RECENT or (viewer is not None and e["by"] != viewer):
+            return None
+        sec = max(0, e["seconds"])
+        return {"time": f"{sec // 3600}:{sec % 3600 // 60:02d}", "energy": e["kwh"], "cost": e["cost"]}
+
+    def _with_last(self, out: dict, cid: str, viewer: str | None) -> dict:
+        last = self._last(cid, viewer) if out["phase"] == "free" else None
+        return {**out, "last": last} if last else out
 
     def export(self, viewer: str) -> dict[str, dict]:
         """Wat deze installatie aan een andere laat zien: `k:<id>` -> haar eigen kijk op de laadpaal."""
@@ -566,7 +579,7 @@ class ChargeHub:
         if phase == "busy":
             return {**base, "phase": "busy", "act": None}
         if not online:
-            return {**base, "phase": phase, "act": None}
+            return self._with_last({**base, "phase": phase, "act": None}, cid, viewer)
         st = self._sm_point(c, "state")
         paused, charging, amps = st == smappee.S_PAUSED, st == smappee.S_CHARGING, self._sm_point(c, "current")
         lo, hi = self._sm_range(c)
@@ -578,7 +591,7 @@ class ChargeHub:
             out.update(energy=kwh, time=self._hm(self._clock() - s["start"]), cost=None if kwh is None else round(kwh * self.tariff(c), 2), since=int(s["start"]))
             if phase == "other":
                 out["by"] = s["name"]
-        return out
+        return self._with_last(out, cid, viewer)
 
     def _sm_check(self, cid: str, who: dict) -> dict:
         c = self.chargers.get(cid)
