@@ -1,8 +1,9 @@
-"""Web-UI en API (HA-ingress, poort 8099). Alleen de HA-ingress-proxy (172.30.32.2) mag erbij, tenzij dev_mode."""
+"""Web-UI en API (HA-ingress, poort 8099). Alleen de HA-ingress-proxy (172.30.32.2) mag erbij, tenzij dev_mode. Uitzondering: andere apps in dezelfde HA mogen de laadsessies lezen."""
 from __future__ import annotations
 
 import asyncio
 import hashlib
+import ipaddress
 import json
 import logging
 import re
@@ -22,6 +23,7 @@ log = logging.getLogger("kk.web")
 STATIC = Path(__file__).parent / "static"
 CTX = web.AppKey("ctx", object)
 INGRESS_PROXY = {"172.30.32.2", "127.0.0.1", "::1"}
+HASSIO_NET = ipaddress.ip_network("172.30.32.0/23")  # het interne netwerk van de Supervisor: de andere apps (add-ons) en HA zelf, niet het LAN
 # Events die de pagina moet kennen; de rest (bv. losse commando-statussen) is ruis.
 PUSH = {"btn", "light", "node", "cfg", "learn", "cmd", "sync", "grp", "model", "sprinkler", "panel", "screen", "tuya", "airco", "lg", "solar", "espdev", "charge", "link", "action", "loxone", "access"}
 
@@ -61,10 +63,20 @@ class Ctx:
             self.clients.discard(ws)
 
 
+def _internal_read(request: web.Request) -> bool:
+    """Een andere app in dezelfde HA die de laadsessies leest: alleen GET, alleen die adressen, alleen van het interne netwerk."""
+    if request.method != "GET" or request.match_info.handler not in (charge_sessions, charge_csv):
+        return False
+    try:
+        return ipaddress.ip_address(request.remote or "") in HASSIO_NET
+    except ValueError:
+        return False
+
+
 @web.middleware
 async def guard(request: web.Request, handler):
     ctx: Ctx = request.app[CTX]
-    if not ctx.settings.dev_mode and request.remote not in INGRESS_PROXY:
+    if not ctx.settings.dev_mode and request.remote not in INGRESS_PROXY and not _internal_read(request):
         raise web.HTTPForbidden(text="alleen via Home Assistant (ingress)")
     try:
         return await handler(request)

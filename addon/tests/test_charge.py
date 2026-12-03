@@ -502,3 +502,33 @@ def test_a_new_session_replaces_the_ended_one_and_a_failed_start_does_not(tmp_pa
     clock.t += 200
     hub.tick()
     assert hub.log[-1]["reason"] == "niet gestart" and hub.view("lader", None)["last"]["energy"] == 2.0
+
+
+def test_another_app_in_the_same_ha_may_only_read_the_sessions(tmp_path, monkeypatch):
+    import ipaddress
+    from aiohttp.test_utils import TestClient, TestServer
+    from kkaddon import web
+    from kkaddon.settings import Settings
+
+    assert ipaddress.ip_address("172.30.33.7") in web.HASSIO_NET and ipaddress.ip_address("192.168.1.20") not in web.HASSIO_NET
+
+    async def go():
+        hub = ChargeHub(tmp_path, Engine(KEY, Model(), lambda raw: None), Tuya())
+        hub.add(CFG)
+        ctx = web.Ctx(Settings(data_dir=tmp_path, key=KEY, key_generated=False, dev_mode=False), hub.engine, tuya=None, charge=hub)
+        c = TestClient(TestServer(web.make_app(ctx)))
+        await c.start_server()
+        try:
+            monkeypatch.setattr(web, "INGRESS_PROXY", set())  # de testclient komt van 127.0.0.1: doe alsof dat niet de ingress is
+            for path in ("/api/charge/sessions", "/api/charge/log.csv", "/api/charge/lader/log.csv"):
+                assert (await c.get(path)).status == 403, "van buiten het interne netwerk niets"
+            monkeypatch.setattr(web, "HASSIO_NET", ipaddress.ip_network("127.0.0.0/8"))
+            for path in ("/api/charge/sessions", "/api/charge/log.csv", "/api/charge/lader/log.csv"):
+                assert (await c.get(path)).status == 200
+            assert (await c.get("/api/state")).status == 403 and (await c.get("/")).status == 403, "alleen de laadsessies"
+            assert (await c.post("/api/charge/lader/start")).status == 403 and (await c.delete("/api/charge/lader")).status == 403, "alleen lezen"
+            assert not hub.active and "lader" in hub.chargers
+        finally:
+            await c.close()
+
+    run(go())
