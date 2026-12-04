@@ -839,6 +839,25 @@ class ChargeHub:
         return {"me": self.home(), "chargers": {cid: c["name"] for cid, c in self.chargers.items()}, "sessions": list(self.log),
                 "active": [{"charger": cid, "by": s["by"], "name": s["name"], "start": int(s["start"])} for cid, s in self.active.items()]}
 
+    def directory(self) -> dict:
+        """Welke laadpalen en welke huizen er zijn, voor een andere app die de sessies leest (`by` van een sessie is het id van een huis).
+        Huizen: dit huis, wie een badge heeft, en wie in het log of nu laadt. Zonder badges of namen van gasten die nergens voorkomen."""
+        houses: dict[str, dict] = {"": {"id": "", "name": self.home(), "badges": []}}
+        def house(by: str, name: str) -> dict:
+            return houses.setdefault(by, {"id": by, "name": name, "badges": []})
+        for c in self.chargers.values():
+            for tag, t in c["tags"].items():
+                h = house(t["by"], t["name"])
+                if tag not in h["badges"]:
+                    h["badges"].append(tag)
+        for e in self.log:
+            house(e["by"], e["name"])
+        for s in self.active.values():
+            house(s["by"], s["name"])
+        return {"me": self.home(),
+                "chargers": [{"id": cid, "name": c["name"], "type": "smappee" if c["espdev"] else "tuya", "online": self.online(c), "busy": cid in self.active} for cid, c in self.chargers.items()],
+                "houses": list(houses.values())}
+
     def csv(self, cid: str | None = None) -> str:
         buf = io.StringIO()
         w = csv.writer(buf, delimiter=";")

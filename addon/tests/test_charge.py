@@ -520,10 +520,10 @@ def test_another_app_in_the_same_ha_may_only_read_the_sessions(tmp_path, monkeyp
         await c.start_server()
         try:
             monkeypatch.setattr(web, "INGRESS_PROXY", set())  # de testclient komt van 127.0.0.1: doe alsof dat niet de ingress is
-            for path in ("/api/charge/sessions", "/api/charge/log.csv", "/api/charge/lader/log.csv"):
+            for path in ("/api/charge/sessions", "/api/charge/directory", "/api/charge/log.csv", "/api/charge/lader/log.csv"):
                 assert (await c.get(path)).status == 403, "van buiten het interne netwerk niets"
             monkeypatch.setattr(web, "HASSIO_NET", ipaddress.ip_network("127.0.0.0/8"))
-            for path in ("/api/charge/sessions", "/api/charge/log.csv", "/api/charge/lader/log.csv"):
+            for path in ("/api/charge/sessions", "/api/charge/directory", "/api/charge/log.csv", "/api/charge/lader/log.csv"):
                 assert (await c.get(path)).status == 200
             assert (await c.get("/api/state")).status == 403 and (await c.get("/")).status == 403, "alleen de laadsessies"
             assert (await c.post("/api/charge/lader/start")).status == 403 and (await c.delete("/api/charge/lader")).status == 403, "alleen lezen"
@@ -532,3 +532,19 @@ def test_another_app_in_the_same_ha_may_only_read_the_sessions(tmp_path, monkeyp
             await c.close()
 
     run(go())
+
+
+def test_the_directory_lists_chargers_and_houses_for_another_app(tmp_path):
+    hub, t, clock = make(tmp_path)
+    d = hub.directory()
+    assert d["me"] == "Atelier" and d["houses"] == [{"id": "", "name": "Atelier", "badges": []}]
+    assert d["chargers"] == [{"id": "lader", "name": "Laadpaal", "type": "tuya", "online": True, "busy": False}]
+    hub.start("lader", hub.who_peer("hoofdhuis"))
+    d = hub.directory()
+    assert d["chargers"][0]["busy"] is True and {"id": "hoofdhuis", "name": "Hoofdhuis", "badges": []} in d["houses"], "ook wie nu laadt"
+    hub.stop("lader", hub.who_self())
+    hub.update("lader", {"tags": {"04A1": {"by": "buren", "name": "Buren"}}})
+    d = hub.directory()
+    assert [h["id"] for h in d["houses"]] == ["", "buren", "hoofdhuis"] and d["houses"][1]["badges"] == ["04A1"]
+    t.online = False
+    assert hub.directory()["chargers"][0]["online"] is False

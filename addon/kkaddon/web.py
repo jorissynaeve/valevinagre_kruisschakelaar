@@ -1,4 +1,4 @@
-"""Web-UI en API (HA-ingress, poort 8099). Alleen de HA-ingress-proxy (172.30.32.2) mag erbij, tenzij dev_mode. Uitzondering: andere apps in dezelfde HA mogen de laadsessies lezen."""
+"""Web-UI en API (HA-ingress, poort 8099). Alleen de HA-ingress-proxy (172.30.32.2) mag erbij, tenzij dev_mode. Uitzondering: andere apps in dezelfde HA mogen de laadsessies en wie er laadt (laadpalen, huizen) lezen."""
 from __future__ import annotations
 
 import asyncio
@@ -65,7 +65,7 @@ class Ctx:
 
 def _internal_read(request: web.Request) -> bool:
     """Een andere app in dezelfde HA die de laadsessies leest: alleen GET, alleen die adressen, alleen van het interne netwerk."""
-    if request.method != "GET" or request.match_info.handler not in (charge_sessions, charge_csv):
+    if request.method != "GET" or request.match_info.handler not in (charge_sessions, charge_directory, charge_csv):
         return False
     try:
         return ipaddress.ip_address(request.remote or "") in HASSIO_NET
@@ -501,6 +501,10 @@ async def charge_control(request: web.Request) -> web.Response:
 
 async def charge_sessions(request: web.Request) -> web.Response:
     return web.json_response(_charge(request).sessions())
+
+
+async def charge_directory(request: web.Request) -> web.Response:
+    return web.json_response(_charge(request).directory())
 
 
 async def charge_csv(request: web.Request) -> web.Response:
@@ -1452,6 +1456,7 @@ def make_app(ctx: Ctx) -> web.Application:
     r.add_get("/api/access/log.csv", access_csv)
     r.add_post("/api/charge", charge_post)
     r.add_get("/api/charge/sessions", charge_sessions)
+    r.add_get("/api/charge/directory", charge_directory)
     r.add_get("/api/charge/log.csv", charge_csv)
     r.add_get("/api/charge/{cid}/log.csv", charge_csv)
     r.add_put("/api/charge/{cid}", charge_put)
