@@ -116,6 +116,7 @@ class ChargeHub:
         self.state: Callable[[str], Any] = lambda _e: None  # een HA-entiteit (de prijs per kWh): ha.states.get
         self.home: Callable[[], str] = lambda: "Dit huis"  # de naam van deze installatie, voor in de log
         self.peer_name: Callable[[str], str] = lambda pid: pid
+        self.peers: Callable[[], list[str]] = lambda: []  # de gekoppelde installaties (id's), ook die nog nooit geladen hebben
         self.changed = None  # de MQTT-brug
         self.chargers: dict[str, dict] = {}
         self.active: dict[str, dict] = {}
@@ -841,10 +842,13 @@ class ChargeHub:
 
     def directory(self) -> dict:
         """Welke laadpalen en welke huizen er zijn, voor een andere app die de sessies leest (`by` van een sessie is het id van een huis).
-        Huizen: dit huis, wie een badge heeft, en wie in het log of nu laadt. Zonder badges of namen van gasten die nergens voorkomen."""
+        Huizen: dit huis, de gekoppelde installaties (ook als ze nog nooit geladen hebben, anders is een nieuwe installatie met een leeg log
+        niet te koppelen), wie een badge heeft, en wie in het log of nu laadt. Zonder badges of namen van gasten die nergens voorkomen."""
         houses: dict[str, dict] = {"": {"id": "", "name": self.home(), "badges": []}}
         def house(by: str, name: str) -> dict:
             return houses.setdefault(by, {"id": by, "name": name, "badges": []})
+        for pid in self.peers():
+            house(pid, self.peer_name(pid))
         for c in self.chargers.values():
             for tag, t in c["tags"].items():
                 h = house(t["by"], t["name"])

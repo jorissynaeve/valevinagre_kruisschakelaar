@@ -75,6 +75,7 @@ async def run() -> None:
     tuya.start()
     charge = ChargeHub(s.data_dir, engine, tuya)  # laadpalen met sessies, een eigen blok (k:<id>) bovenop een Tuya-toestel
     charge.state, charge.home, charge.peer_name = ha.states.get, lambda: links.me["name"] or "Dit huis", links.peer_name
+    charge.peers = lambda: list(links.known)  # de gekoppelde installaties, voor de lijst met huizen (/api/charge/directory)
     links.charge = charge
     panels.charge, screens.charge = charge, charge
     mqtt.extras.append(charge)

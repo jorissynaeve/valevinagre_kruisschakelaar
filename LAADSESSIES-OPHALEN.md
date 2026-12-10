@@ -44,7 +44,8 @@ Voor een andere app (add-on) op dezelfde Home Assistant. Alleen lezen, zonder to
 ```
 
 - `chargers[].id` is `charger` in een sessie; `houses[].id` is `by` (leeg = deze installatie, `-` = zonder badge of lokaal).
-- Huizen: deze installatie, wie een badge heeft en wie in het log voorkomt of nu laadt. Een huis dat nooit geladen heeft en geen badge heeft, staat er niet in.
+- Huizen: deze installatie, de gekoppelde installaties (ook als ze nog nooit geladen hebben, vanaf 0.66.0), wie een badge heeft en wie in het log voorkomt of nu laadt. Een gast of huis dat geen gekoppelde installatie is, nooit geladen heeft en geen badge heeft, staat er niet in.
+- Een gekoppelde installatie komt pas in de lijst nadat ze één keer verbonden is geweest (dan kent Huisconfig haar naam). Na een nieuwe installatie of een lege `link.json` verschijnt ze dus zodra de koppeling weer werkt.
 - Filter dus op `charger` en `by`, en toon `name`.
 
 ## Voorbeeld (Python)

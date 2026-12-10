@@ -539,6 +539,10 @@ def test_the_directory_lists_chargers_and_houses_for_another_app(tmp_path):
     d = hub.directory()
     assert d["me"] == "Atelier" and d["houses"] == [{"id": "", "name": "Atelier", "badges": []}]
     assert d["chargers"] == [{"id": "lader", "name": "Laadpaal", "type": "tuya", "online": True, "busy": False}]
+    hub.peers = lambda: ["zomerhuis"]
+    d = hub.directory()
+    assert d["houses"] == [{"id": "", "name": "Atelier", "badges": []}, {"id": "zomerhuis", "name": "Zomerhuis", "badges": []}], "een gekoppelde installatie zonder sessies"
+    hub.peers = lambda: []
     hub.start("lader", hub.who_peer("hoofdhuis"))
     d = hub.directory()
     assert d["chargers"][0]["busy"] is True and {"id": "hoofdhuis", "name": "Hoofdhuis", "badges": []} in d["houses"], "ook wie nu laadt"
