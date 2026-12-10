@@ -408,6 +408,24 @@ apparaat een punt bij of valt er een weg, dan past het blok zich vanzelf aan. In
 (`kk_esp_<apparaat>_<punt>`). Gevaarlijke acties (reset, kalibratie) bedien je alleen met de hand in de zijbalk, met een bevestiging.
 Loskoppelen geeft de claim op het apparaat vrij; lukt dat niet, dan wis je de claim op het apparaat zelf.
 
+### Een Windows-pc als aanwezigheidssensor
+
+Een pc kan melden of er iemand achter zit, als beweginginvoer voor bijvoorbeeld Loxone. **Aanwezig** is: de laatste muisbeweging, toetsaanslag of
+aanraking is korter geleden dan een drempel (standaard 60 s). Een pc die aanstaat zonder dat iemand hem aanraakt, is dus *niet* aanwezig.
+
+1. Download **huisconfig_pc.py**: *+ Module → Zelfbouw (HUISDEV) → Windows-pc als aanwezigheidssensor*. Python 3.8 of nieuwer moet op de pc staan; er zijn geen pakketten nodig.
+2. Zet het in een map naar keuze en draai `python huisconfig_pc.py --install`. Dat kopieert het script naar `%APPDATA%\HuisconfigPC`, laat het starten bij het
+   aanmelden (zonder venster), start het meteen en zet twee inkomende Windows Firewall-regels voor privé- en domeinnetwerken (Windows vraagt daar een bevestiging
+   voor; wil je dat niet, voeg `--no-firewall` toe). Opties: `--name "Bureau"`, `--threshold 90`, `--port 47510`, `--hub <IP van HA>` (alleen als de pc in een ander subnet zit).
+3. De pc staat nu onder *Zelfbouw (HUISDEV)* en je koppelt hem met een klik. Het blok heeft de punten **Aanwezig** (aan/uit), **Tijd zonder invoer** (s) en
+   **Drempel aanwezig** (s, instelbaar vanuit de Huisconfig of Home Assistant).
+
+Is de pc uit, in slaapstand of afgemeld, dan is hij onbereikbaar: de add-on maakt de waarden **onbekend** (geen 0). Voor Loxone: de apparaatsjabloon
+(*Instellingen → Loxone → apparaat toevoegen*) geeft naast `<voorvoegsel>_present` ook `<voorvoegsel>_ok`. Laat de nahoudtijd in Loxone, niet hier.
+Wat de pc niet ziet: een controller of afstandsbediening (kijken naar een film) telt niet als invoer; en een muisjiggler of een programma dat zelf toetsen stuurt,
+telt wel. Handig om te weten: `python huisconfig_pc.py --status` toont wat de pc nu meldt, `--reset-claim` wist de koppeling als de add-on zijn token kwijt is, en
+`--uninstall` haalt alles weer weg (`--keep` bewaart de instellingen).
+
 ### ESPHome-toestellen die geen schakelaar of lamp zijn
 
 Een stopcontact met vermogensmeting, een sensor, een ventilator, een toestel met keuzes of getallen: *+ Module → ESPHome-toestel toevoegen* en

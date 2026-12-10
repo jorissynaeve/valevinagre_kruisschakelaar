@@ -611,6 +611,12 @@ async def panel_script(request: web.Request) -> web.Response:
     return web.Response(text=text, content_type="text/plain", headers={"Content-Disposition": 'attachment; filename="huisconfig.be"'})
 
 
+async def pc_script(request: web.Request) -> web.Response:
+    """Het script voor een Windows-pc die zijn aanwezigheid meldt (HUISDEV), zoals het in de add-on zit."""
+    text = (Path(__file__).parent / "pc" / "huisconfig_pc.py").read_text(encoding="utf-8")
+    return web.Response(text=text, content_type="text/plain", charset="utf-8", headers={"Content-Disposition": 'attachment; filename="huisconfig_pc.py"'})
+
+
 def _tuya(request: web.Request):
     hub = request.app[CTX].tuya
     if hub is None:
@@ -1379,6 +1385,7 @@ def make_app(ctx: Ctx) -> web.Application:
     r.add_put("/api/actions/{aid}", action_put)
     r.add_delete("/api/actions/{aid}", action_delete)
     r.add_get("/api/panels/script", panel_script)
+    r.add_get("/api/pc/script", pc_script)
     r.add_post("/api/panels/{pid}/install", panel_install)
     r.add_post("/api/panels", panel_post)
     r.add_put("/api/panels/{pid}", panel_put)
