@@ -25,7 +25,7 @@ CTX = web.AppKey("ctx", object)
 INGRESS_PROXY = {"172.30.32.2", "127.0.0.1", "::1"}
 HASSIO_NET = ipaddress.ip_network("172.30.32.0/23")  # het interne netwerk van de Supervisor: de andere apps (add-ons) en HA zelf, niet het LAN
 # Events die de pagina moet kennen; de rest (bv. losse commando-statussen) is ruis.
-PUSH = {"btn", "light", "node", "cfg", "learn", "cmd", "sync", "grp", "model", "sprinkler", "panel", "screen", "tuya", "airco", "lg", "solar", "espdev", "charge", "link", "action", "loxone", "access"}
+PUSH = {"btn", "light", "node", "cfg", "learn", "cmd", "sync", "grp", "model", "sprinkler", "panel", "screen", "tuya", "airco", "lg", "solar", "espdev", "charge", "link", "action", "colour", "loxone", "access"}
 
 
 class Ctx:
@@ -366,6 +366,29 @@ async def action_put(request: web.Request) -> web.Response:
 
 async def action_delete(request: web.Request) -> web.Response:
     ok = request.app[CTX].model.remove_action(request.match_info["aid"])
+    return web.json_response({"ok": ok}, status=200 if ok else 404)
+
+
+async def colour_post(request: web.Request) -> web.Response:
+    ctx: Ctx = request.app[CTX]
+    b = await _body(request)
+    cid = ctx.model.add_colour(b.get("name"))
+    if b.get("page"):
+        schema.place(ctx.model, ctx.engine.snapshot(), f"u:{cid}", b["page"], b.get("x", 0), b.get("y", 0))
+    return web.json_response({"ok": True, "key": f"u:{cid}"})
+
+
+async def colour_put(request: web.Request) -> web.Response:
+    """`apply: true` zet de kleur meteen op de lampen; zonder blijft het bij bewaren. Het antwoord zegt wat er gelukt is."""
+    ctx: Ctx = request.app[CTX]
+    cid, b = request.match_info["cid"], await _body(request)
+    apply = b.pop("apply", False) is True
+    ctx.model.set_colour(cid, **b)
+    return web.json_response({"ok": True, **({"result": ctx.engine.colours.apply(cid)} if apply else {})})
+
+
+async def colour_delete(request: web.Request) -> web.Response:
+    ok = request.app[CTX].model.remove_colour(request.match_info["cid"])
     return web.json_response({"ok": ok}, status=200 if ok else 404)
 
 
@@ -1384,6 +1407,9 @@ def make_app(ctx: Ctx) -> web.Application:
     r.add_post("/api/actions", action_post)
     r.add_put("/api/actions/{aid}", action_put)
     r.add_delete("/api/actions/{aid}", action_delete)
+    r.add_post("/api/colours", colour_post)
+    r.add_put("/api/colours/{cid}", colour_put)
+    r.add_delete("/api/colours/{cid}", colour_delete)
     r.add_get("/api/panels/script", panel_script)
     r.add_get("/api/pc/script", pc_script)
     r.add_post("/api/panels/{pid}/install", panel_install)

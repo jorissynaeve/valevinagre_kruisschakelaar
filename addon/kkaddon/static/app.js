@@ -78,6 +78,7 @@ function logText(e) {
       ? `Kring ${groupName(e.group)}: ${e.entity} ${e.on ? 'aan' : 'uit'} → ${e.to.length} ${e.to.length === 1 ? 'volgt' : 'volgen'}${e.skipped.length ? `, ${e.skipped.length} overgeslagen (niet beschikbaar)` : ''}`
       : `Kring ${groupName(e.group)}: ${e.entity} ${e.on ? 'aan' : 'uit'} mislukt (${e.why})`;
     case 'action': return e.what === 'set' ? `Tuya instellen ${e.name}: datapunt ${e.dp} op ${e.value}` : `Tuya instellen ${e.name}: datapunt ${e.dp} op ${e.value} mislukt (${e.why})`;
+    case 'colour': return e.what === 'set' ? `Kleur ${e.name}: ${e.color} op ${e.sent} ${e.sent === 1 ? 'lamp' : 'lampen'} gezet` : `Kleur ${e.name}: ${e.color} op ${e.sent} lampen gezet, ${e.failed} mislukt`;
     case 'sprinkler': return {
       start: `Sprinkler ${e.name}: gestart ${e.how === 'hand' ? 'met de hand' : 'op de klok'} (${e.cycles} ${e.cycles === 1 ? 'cyclus' : 'cycli'})`,
       done: `Sprinkler ${e.name}: klaar`, stopped: `Sprinkler ${e.name}: gestopt`, blocked: `Sprinkler ${e.name}: gestopt door de ingang blokkeren`,
@@ -533,7 +534,7 @@ function connect() {
   const ws = new WebSocket(new URL('api/ws', location.href).href.replace(/^http/, 'ws'));
   ws.onmessage = (m) => {
     const e = JSON.parse(m.data).event;
-    if (S && e && ['btn', 'light', 'node', 'cfg', 'learn', 'cmd', 'sync', 'sprinkler', 'action'].includes(e.t)) {
+    if (S && e && ['btn', 'light', 'node', 'cfg', 'learn', 'cmd', 'sync', 'sprinkler', 'action', 'colour'].includes(e.t)) {
       S.log.push(e);
       if (S.log.length > 300) S.log.shift();
     }

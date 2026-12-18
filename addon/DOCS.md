@@ -166,6 +166,16 @@ Een Tuya-blok (van hier, of gekozen bij een andere installatie) heeft poorten zo
 * **Keuze** (*+ Module → Waarden*): een 0/1-ingang kiest tussen twee getallen. Is de ingang 1, dan geeft de module het eerste getal, is ze 0 het tweede (met decimalen en negatief mag); is de ingang onbekend of niet aangesloten, dan is de uitgang onbekend. Bv. *Groter dan* (zonne-overschot) → Keuze 16 / 6 → een getal-ingang van een sprinkler, of een instelling van een Tuya-toestel (zie *Tuya instellen*). Een getal in de ingang zelf kan niet: zet er eerst een *Groter dan* of *Kleiner dan* tussen.
 * **Groter dan** en **Kleiner dan** (*+ Module → Vergelijken*): 1 als de waarde boven of onder een grens ligt (met decimalen, bv. 3.5 kW). Die 0/1 sluit je aan op alles wat een 0/1 neemt: de disable- of aan/uit-ingang van een lamp, *En* en *Of*, het blokkeren van een sprinkler, of de routine hieronder.
 
+## Kleur (RGB)
+
+*+ Module → Routines → Kleur (RGB)*: een blok met een kleurkiezer voor een of meer RGB-lampen (Tuya, hier of bij een andere installatie). Kies in de zijbalk eerst de **lampen** (alle Tuya-toestellen met een beschrijfbaar `colour_data` of `colour_data_v2`) en kies dan de **kleur**: ze gaat meteen naar alle lampen. *Opnieuw toepassen* stuurt dezelfde kleur nog eens, bv. nadat een lamp weer aan het net hing.
+
+* De kleur gaat **alleen op jouw bevel** naar de lampen: een nieuw blok, een herstart of een wijziging van de lijst met lampen stelt niets in.
+* De lamp gaat daarbij in **kleurmodus** (`work_mode` op `colour`): in `white` negeert hij `colour_data`. Een lamp die **uit** staat blijft uit; zet hem aan via het Tuya-blok.
+* Een lamp die niet reageert houdt de rest niet tegen: de status op het blok zegt hoeveel lampen de kleur kregen en waarom een andere niet.
+* Op het Tuya-blok zelf staat een lamp met een kleurdatapunt ook onder *Bedienen*, met dezelfde kleurkiezer, en de waarde toont `#rrggbb` in plaats van de ruwe tekst. `colour_data` is geen RGB maar HSV als hex-tekst (`HHHH SSSS VVVV`, tint 0-360, de rest 0-1000); de omrekening doet de add-on.
+* Het blok heeft geen ingangen: het is een afstandsbediening, geen routine. Een kleur op een tijdstip of bij een schakelaar kan later.
+
 ## Tuya instellen
 
 *+ Module → Routines → Tuya instellen*: een 0/1 van een timer of module zet een datapunt van een Tuya-toestel, hier of bij een andere installatie. Bv. de laadpaal start om 23:00 (*Laden* op `OpenCharging` bij 1, `CloseCharging` bij 0), of de laadstroom gaat naar 8 A als het verbruik boven 3.5 kW komt en terug naar 16 A eronder.

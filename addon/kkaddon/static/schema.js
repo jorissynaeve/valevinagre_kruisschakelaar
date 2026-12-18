@@ -32,7 +32,7 @@ const SC_GANGED = ['switch', 'panel', 'tuya', 'remote']; // blokken met gangen: 
 const scBlocks = () => S.schema.blocks;
 const scBlock = (k) => scBlocks().find((b) => b.key === k);
 const scW = (b) => (b.kind === 'lamp' ? LAMP_W : b.kind === 'tuya' || (b.kind === 'remote' && b.sub === 'tuya') ? TUYA_W : SW_W);
-const scRows = (b) => (b.kind === 'card' || b.kind === 'remote' || b.kind === 'action' || b.kind === 'scenes' || b.kind === 'airco' || b.kind === 'lg' || b.kind === 'solar' || b.kind === 'loxone' || b.kind === 'charge' || b.kind === 'espdev' ? b.rows : b.kind === 'panel' || b.kind === 'screen' ? b.gangs.length + b.cards.length + 1 : b.kind === 'timer' ? 1 : b.kind === 'sprinkler' ? Math.max(b.ports.length, b.zones.length) : b.kind === 'module' ? Math.max(b.ports.length, 1) : b.kind === 'lamp' ? Math.max(b.inputs.length, b.outputs.length) + (b.source === 'ha' ? 3 : 1) : b.gangs.length);
+const scRows = (b) => (b.kind === 'card' || b.kind === 'remote' || b.kind === 'action' || b.kind === 'colour' || b.kind === 'scenes' || b.kind === 'airco' || b.kind === 'lg' || b.kind === 'solar' || b.kind === 'loxone' || b.kind === 'charge' || b.kind === 'espdev' ? b.rows : b.kind === 'panel' || b.kind === 'screen' ? b.gangs.length + b.cards.length + 1 : b.kind === 'timer' ? 1 : b.kind === 'sprinkler' ? Math.max(b.ports.length, b.zones.length) : b.kind === 'module' ? Math.max(b.ports.length, 1) : b.kind === 'lamp' ? Math.max(b.inputs.length, b.outputs.length) + (b.source === 'ha' ? 3 : 1) : b.gangs.length);
 const scH = (b) => SC_HEAD + scRows(b) * SC_ROW + SC_FOOT;
 const rowY = (b, i) => b.y + SC_HEAD + i * SC_ROW + SC_ROW / 2;
 const scPageName = (id) => (S.schema.pages.find((p) => p.id === id) || {}).name || '';
@@ -55,7 +55,7 @@ const scSame = (x) => x.sw && x.sw.page && x.sw.page === x.lamp.page;
 function scType(b) { // bepaalt de kleur van het blok
   if (b.kind === 'lamp' || b.kind === 'timer') return b.kind;
   if (b.kind === 'module') return b.out === 'bool' ? 'logic' : 'time';
-  if (b.kind === 'sprinkler' || b.kind === 'action' || b.kind === 'scenes') return 'spr';
+  if (b.kind === 'sprinkler' || b.kind === 'action' || b.kind === 'colour' || b.kind === 'scenes') return 'spr';
   if (b.kind === 'charge') return 'tuya';
   if (b.kind === 'loxone') return 'remote'; // zelfde kleur als een andere installatie: een bron van buiten
   if (b.kind === 'panel' || b.kind === 'screen' || b.kind === 'tuya' || b.kind === 'airco' || b.kind === 'lg' || b.kind === 'solar' || b.kind === 'espdev' || b.kind === 'card' || b.kind === 'remote') return b.kind;
@@ -263,7 +263,7 @@ function scLamp(b) {
     ${b.outputs.map((c, i) => row(c, i, 'out')).join('')}${free('out', b.outputs.length)}${scCtlRow(b)}${disRow}</g>`;
 }
 
-const scTyValue = (p) => `${p.value === true ? 'aan' : p.value === false ? 'uit' : p.value}${p.unit ? ` ${p.unit}` : ''}`;
+const scTyValue = (p) => (p.colour ? p.colour : `${p.value === true ? 'aan' : p.value === false ? 'uit' : p.value}${p.unit ? ` ${p.unit}` : ''}`);
 
 function scGangPorts(b, g, w, tags) { // touch links, relais rechts, en de verwijzingen naar de lampen ernaast
   const y = rowY(b, g.i);
@@ -1024,6 +1024,38 @@ function scActionPanel(b, props) {
     <div class="row" style="margin-top:6px"><button class="btn small danger" type="button" data-sc="delaction" data-id="${esc(b.id)}">Routine verwijderen</button></div>`;
 }
 
+// ---------------------------------------------------------------- Kleur (RGB): een kleur naar een of meer lampen (u:<id>)
+
+function scColour(b) { // geen poorten: links het kleurvlak, daaronder waar de kleur heen gaat
+  const y0 = rowY(b, 0), n = b.targets.length, st = b.status;
+  const goes = n === 0 ? 'nog geen lampen' : n === 1 ? b.labels[0] : `${n} lampen`;
+  return `<g class="bk col t-spr ${SC.sel === b.key ? 'sel' : ''}" data-block="${esc(b.key)}">
+    <rect class="bkbox" x="${b.x}" y="${b.y}" width="${SW_W}" height="${scH(b)}" rx="8"/>
+    <rect class="bkhead" x="${b.x}" y="${b.y}" width="${SW_W}" height="${SC_HEAD}" rx="8"/>
+    <text class="bkn" x="${b.x + 12}" y="${b.y + 18}">${esc(scCut(b.name, 22))}</text>
+    ${st.ok ? '' : `<text class="bkbadge" x="${b.x + SW_W - 12}" y="${b.y + 18}" text-anchor="end">mislukt<title>${esc(st.text)}</title></text>`}
+    <text class="bks" x="${b.x + 12}" y="${b.y + 34}">Kleur (RGB)</text>
+    <rect x="${b.x + 12}" y="${y0 - 9}" width="30" height="18" rx="4" fill="${esc(b.color)}" stroke="rgba(0,0,0,.35)"><title>${esc(b.color)}</title></rect>
+    <text class="bkt" x="${b.x + 50}" y="${y0 + 4}">${esc(b.color)}</text>
+    <text class="bkt" x="${b.x + 11}" y="${rowY(b, 1) + 4}">→ ${esc(scCut(goes, 30))}<title>${esc(b.labels.join('\n') || 'Kies lampen in de zijbalk')}</title></text></g>`;
+}
+
+function scColourPanel(b, props) {
+  const st = b.status;
+  const free = scDevices(SC_HERE).all.flatMap((d) => d.points.filter((p) => p.colour_rw).map((p) => ({ dev: d.value, dp: String(p.dp), label: `${d.label} · ${p.name}` })))
+    .filter((x) => !b.targets.some((t) => t.device === x.dev && String(t.dp) === x.dp));
+  const rows = b.targets.map((t, i) => `<div class="row sp"><span>${esc(b.labels[i])}</span><button class="btn small danger" type="button" data-sc="colrm" data-id="${esc(b.id)}" data-i="${i}" title="Lamp weghalen">✕</button></div>`).join('');
+  return `<h3>${esc(b.name)}</h3><div class="row"><span class="badge ${st.ok ? '' : 'bad'}">${esc(st.text)}</span></div>
+    <div class="sub">Een kleur voor een of meer RGB-lampen (Tuya, hier of bij een andere installatie). Kies de kleur: ze gaat meteen naar de lampen, die daarbij in kleurmodus gaan. Een lamp die uit staat blijft uit.</div>${props}
+    <label>Kleur</label><input type="color" data-cofield="color" value="${esc(b.color)}">
+    <h2>Lampen</h2>
+    ${rows || '<div class="sub">Nog geen lampen gekozen.</div>'}
+    <select data-cofield="add"><option value="">+ lamp toevoegen…</option>${free.map((x) => `<option value="${esc(`${x.dev}|${x.dp}`)}">${esc(x.label)}</option>`).join('')}</select>
+    ${free.length || b.targets.length ? '' : '<div class="sub">Geen Tuya-lamp met een kleurdatapunt gevonden. Een lamp staat hier zodra hij verbonden is en een beschrijfbaar <code>colour_data</code> meldt.</div>'}
+    <div class="row" style="margin-top:6px"><button class="btn small primary" type="button" data-sc="colapply" data-id="${esc(b.id)}" ${b.targets.length ? '' : 'disabled'}>Opnieuw toepassen</button></div>
+    <div class="row" style="margin-top:6px"><button class="btn small danger" type="button" data-sc="delcolour" data-id="${esc(b.id)}">Kleur verwijderen</button></div>`;
+}
+
 function scSceneDevice() { // het eerste apparaat met scènes dat nog geen blok Scènes heeft: een nieuw blok hoort er meestal bij
   const used = new Set(scBlocks().filter((b) => b.kind === 'scenes').map((b) => b.device));
   const free = scBlocks().filter((b) => b.kind === 'espdev' && b.scn && b.scn.cap && !used.has(b.id));
@@ -1322,11 +1354,12 @@ function scTuyaPanel(b, props) {
     if (p.type === 'enum') return `<select ${attr}>${p.options.map((o) => opt(o, p.value, o)).join('')}</select>`;
     return `<input type="number" ${attr} min="${p.min}" max="${p.max}" step="${p.step}" value="${esc(p.value)}">`;
   };
-  const controls = b.points.filter((p) => p.rw && !p.hide).map((p) => `<label>${esc(p.name)}${p.unit ? ` (${esc(p.unit)})` : ''}</label>${control(p)}`).join('');
+  const colours = b.points.filter((p) => p.colour_rw && p.colour).map((p) => `<label>${esc(p.name)}</label><input type="color" data-tyset="${esc(p.dp)}" value="${esc(p.colour)}">`).join('');
+  const controls = b.points.filter((p) => p.rw && !p.hide).map((p) => `<label>${esc(p.name)}${p.unit ? ` (${esc(p.unit)})` : ''}</label>${control(p)}`).join('') + colours;
   return `<h3>${esc(b.name)}</h3><div class="row"><span class="badge ${b.online ? 'ok' : ''}">${esc(scTuyaState(b))}</span></div>
     ${props}
     ${b.nrelay ? `<h2>Relais</h2>${scGangRows(b)}<div class="sub">Sleep een <b>touch</b> naar de ingang van een lamp, of een <b>relais</b> naar de uitgang. De knop op het toestel schakelt altijd zijn eigen relais; staat de touch op een lamp, dan volgt de rest van die lamp mee.</div>` : ''}
-    ${controls ? `<h2>Bedienen</h2>${controls}<div class="sub">Een wijziging gaat meteen naar het toestel.</div>` : ''}
+    ${controls ? `<h2>Bedienen</h2>${controls}<div class="sub">Een wijziging gaat meteen naar het toestel.${colours ? ' Een kleur zet de lamp ook in kleurmodus.' : ''}</div>` : ''}
     <h2>Toestel</h2>
     ${b.unclaimed.length ? `<label>Op het netwerk gevonden</label><select data-tyfound="1"><option value="">${b.device_id ? 'ander toestel kiezen…' : 'kies een toestel…'}</option>${b.unclaimed.map((f) => `<option value="${esc(f.id)}|${esc(f.ip)}">${esc(f.ip)} · ${esc(f.id)}${f.version ? ` · ${esc(f.version)}` : ''}${f.live ? '' : ` · laatst gezien ${esc(new Date(f.seen * 1000).toLocaleDateString('nl-BE'))}`}</option>`).join('')}</select>` : ''}
     <label>Device-id</label><input type="text" maxlength="40" data-tyfield="device_id" spellcheck="false" autocomplete="off" value="${esc(b.device_id)}">
@@ -1462,7 +1495,7 @@ const SC_MENU = [
   ['Rekenen', [['add', 'Optellen', 'tijd + tijd'], ['sub', 'Aftrekken', 'tijd − tijd']]],
   ['Vergelijken', [['between', 'Tussen', '1 tussen twee tijden'], ['after', 'Na', '1 na een tijd'], ['before', 'Voor', '1 voor een tijd'], ['above', 'Groter dan', '1 boven een grens'], ['below', 'Kleiner dan', '1 onder een grens']]],
   ['Logica', [['and', 'En', '1 als beide 1 zijn'], ['or', 'Of', '1 als een van beide 1 is']]],
-  ['Routines', [['sprinkler', 'Sprinkler', 'zones na elkaar, in cycli'], ['action', 'Tuya instellen', 'een 0/1 zet een datapunt'], ['scenes', 'Scènes', 'regels die een scène op een ledstrip kiezen']]],
+  ['Routines', [['sprinkler', 'Sprinkler', 'zones na elkaar, in cycli'], ['action', 'Tuya instellen', 'een 0/1 zet een datapunt'], ['colour', 'Kleur (RGB)', 'een kleur naar RGB-lampen'], ['scenes', 'Scènes', 'regels die een scène op een ledstrip kiezen']]],
   ['Kaarten', [['card-grid', 'Knoppen', 'lampen, schakelaars, subpagina\'s'], ['card-charger', 'Laadpaal', 'start/stop, kWh en prijs'], ['card-saver', 'Screensaver', 'klok en weer'], ['card-airco', 'Airco', 'thermostaat voor het paneel'],
     ['card-power', 'Energie', 'verbruik en opbrengst'], ['card-qr', 'Wifi (QR)', 'gastnetwerk']]],
 ];
@@ -1599,7 +1632,7 @@ function scInner(list) {
   const shown = new Set(list.map((b) => b.key));
   const wires = !SC_WIRES ? '' : conns.filter((x) => scSame(x) && shown.has(x.lamp.key) && x.c.gang < x.sw.gangs.length).map(scWire).join('');
   const blocks = list.map((b) => (b.kind === 'lamp' ? scLamp(b) : b.kind === 'timer' ? scTimer(b) : b.kind === 'module' ? scModule(b) : b.kind === 'sprinkler' ? scSprinkler(b)
-    : b.kind === 'tuya' ? scTuya(b, tags) : b.kind === 'airco' ? scAirco(b) : b.kind === 'lg' ? scLg(b) : b.kind === 'charge' ? scCharge(b) : b.kind === 'solar' || b.kind === 'loxone' ? scSolar(b) : b.kind === 'espdev' ? scEspdev(b) : b.kind === 'card' ? scCard(b) : b.kind === 'action' ? scAction(b) : b.kind === 'scenes' ? scScenes(b) : b.kind === 'remote' ? scRemote(b, tags) : b.kind === 'panel' || b.kind === 'screen' ? scPanelBlock(b, tags) : scSwitch(b, tags))).join('');
+    : b.kind === 'tuya' ? scTuya(b, tags) : b.kind === 'airco' ? scAirco(b) : b.kind === 'lg' ? scLg(b) : b.kind === 'charge' ? scCharge(b) : b.kind === 'solar' || b.kind === 'loxone' ? scSolar(b) : b.kind === 'espdev' ? scEspdev(b) : b.kind === 'card' ? scCard(b) : b.kind === 'action' ? scAction(b) : b.kind === 'colour' ? scColour(b) : b.kind === 'scenes' ? scScenes(b) : b.kind === 'remote' ? scRemote(b, tags) : b.kind === 'panel' || b.kind === 'screen' ? scPanelBlock(b, tags) : scSwitch(b, tags))).join('');
   return `<g class="wires">${wires}</g>${blocks}<path id="sctemp" class="wire temp"/>`; // draden onder de blokken: anders liggen ze over de poorten
 }
 
@@ -1656,14 +1689,14 @@ function scTabs() {
 // Welk pictogram en welke naam bij een blok hoort (de lijst links, de kop van het eigenschappenvenster)
 function scIcon(b) {
   if (b.kind === 'module') return MENU_ICON[b.type] || 'cpu';
-  return { lamp: 'lamp', switch: 'switch', timer: 'timer', sprinkler: 'sprinkler', action: 'action', scenes: 'scenes', panel: 'panel', screen: 'screen', tuya: 'tuya', airco: 'airco', lg: 'tv', charge: 'charge', solar: 'solar', loxone: 'cpu', espdev: 'cpu', card: 'cards', remote: 'link' }[b.kind] || 'cpu';
+  return { lamp: 'lamp', switch: 'switch', timer: 'timer', sprinkler: 'sprinkler', action: 'action', colour: 'scenes', scenes: 'scenes', panel: 'panel', screen: 'screen', tuya: 'tuya', airco: 'airco', lg: 'tv', charge: 'charge', solar: 'solar', loxone: 'cpu', espdev: 'cpu', card: 'cards', remote: 'link' }[b.kind] || 'cpu';
 }
 function scKindName(b) {
   if (b.kind === 'module') { const hit = SC_MENU.flatMap(([, items]) => items).find((it) => it[0] === b.type); return hit ? hit[1] : 'Module'; }
-  return { lamp: 'Lamp', switch: 'Schakelaar', timer: 'Timer', sprinkler: 'Sprinkler', action: 'Tuya instellen', scenes: 'Scènes', panel: 'NSPanel', screen: 'Scherm', tuya: 'Tuya', airco: 'Airco', lg: 'TV', charge: 'Laadpaal', solar: 'Omvormer', loxone: 'Loxone', espdev: 'Zelfbouw, ESPHome of Hue', card: 'Kaart', remote: 'Andere installatie' }[b.kind] || '';
+  return { lamp: 'Lamp', switch: 'Schakelaar', timer: 'Timer', sprinkler: 'Sprinkler', action: 'Tuya instellen', colour: 'Kleur (RGB)', scenes: 'Scènes', panel: 'NSPanel', screen: 'Scherm', tuya: 'Tuya', airco: 'Airco', lg: 'TV', charge: 'Laadpaal', solar: 'Omvormer', loxone: 'Loxone', espdev: 'Zelfbouw, ESPHome of Hue', card: 'Kaart', remote: 'Andere installatie' }[b.kind] || '';
 }
 
-const SC_TRAY = [['Lampen', 'lamp', 'lamp'], ['Schakelaars', 'switch', 'switch'], ['Timers', 'timer', 'timer'], ['Tijd en logica', 'module', 'time'], ['Routines', 'sprinkler', 'sprinkler'], ['Tuya instellen', 'action', 'action'],
+const SC_TRAY = [['Lampen', 'lamp', 'lamp'], ['Schakelaars', 'switch', 'switch'], ['Timers', 'timer', 'timer'], ['Tijd en logica', 'module', 'time'], ['Routines', 'sprinkler', 'sprinkler'], ['Tuya instellen', 'action', 'action'], ['Kleuren (RGB)', 'colour', 'scenes'],
   ['Scènes', 'scenes', 'scenes'], ['Panelen', 'panel', 'panel'], ['Kaarten', 'card', 'cards'], ['Schermen', 'screen', 'screen'], ['Tuya', 'tuya', 'tuya'], ['Airco', 'airco', 'airco'], ['TV', 'lg', 'tv'], ['Laadpaal', 'charge', 'charge'],
   ['Omvormer', 'solar', 'solar'], ['Loxone', 'loxone', 'cpu'], ['Zelfbouw, ESPHome en Hue', 'espdev', 'cpu'], ['Andere installaties', 'remote', 'link']];
 
@@ -1692,7 +1725,7 @@ function scPanel() {
   const pages = `<label for="scroom">Ruimte</label><select id="scroom" data-k="${esc(b.key)}"><option value="">(niet geplaatst)</option>${S.schema.pages.map((p) => `<option value="${esc(p.id)}" ${p.id === b.page ? 'selected' : ''}>${esc(p.name)}</option>`).join('')}</select>`;
   const props = `<label for="scname">Eigen naam</label><input type="text" id="scname" maxlength="60" data-k="${esc(b.key)}" value="${esc(b.kind === 'switch' ? b.alias : b.name)}" placeholder="${esc(b.tech)}">
     <div class="sub">Technische naam: <code>${esc(b.tech)}</code></div>${pages}`;
-  return b.kind === 'lamp' ? scLampPanel(b, props) : b.kind === 'timer' ? scTimerPanel(b, props) : b.kind === 'module' ? scModulePanel(b, props) : b.kind === 'sprinkler' ? scSprinklerPanel(b, props) : b.kind === 'panel' ? scPanelPanel(b, props) : b.kind === 'screen' ? scScreenPanel(b, props) : b.kind === 'tuya' ? scTuyaPanel(b, props) : b.kind === 'airco' ? scAircoPanel(b, props) : b.kind === 'lg' ? scLgPanel(b, props) : b.kind === 'charge' ? scChargePanel(b, props) : b.kind === 'solar' ? scSolarPanel(b, props) : b.kind === 'loxone' ? scLoxonePanel(b, props) : b.kind === 'espdev' ? scEspdevPanel(b, props) : b.kind === 'card' ? scCardPanel(b, props) : b.kind === 'action' ? scActionPanel(b, props) : b.kind === 'scenes' ? scScenesPanel(b, props) : b.kind === 'remote' ? scRemotePanel(b) : scSwitchPanel(b, props);
+  return b.kind === 'lamp' ? scLampPanel(b, props) : b.kind === 'timer' ? scTimerPanel(b, props) : b.kind === 'module' ? scModulePanel(b, props) : b.kind === 'sprinkler' ? scSprinklerPanel(b, props) : b.kind === 'panel' ? scPanelPanel(b, props) : b.kind === 'screen' ? scScreenPanel(b, props) : b.kind === 'tuya' ? scTuyaPanel(b, props) : b.kind === 'airco' ? scAircoPanel(b, props) : b.kind === 'lg' ? scLgPanel(b, props) : b.kind === 'charge' ? scChargePanel(b, props) : b.kind === 'solar' ? scSolarPanel(b, props) : b.kind === 'loxone' ? scLoxonePanel(b, props) : b.kind === 'espdev' ? scEspdevPanel(b, props) : b.kind === 'card' ? scCardPanel(b, props) : b.kind === 'action' ? scActionPanel(b, props) : b.kind === 'colour' ? scColourPanel(b, props) : b.kind === 'scenes' ? scScenesPanel(b, props) : b.kind === 'remote' ? scRemotePanel(b) : scSwitchPanel(b, props);
 }
 
 function scConnRow(b, c, i, dir) {
@@ -2138,6 +2171,7 @@ const SC_ACTIONS = {
     const r = d.type.startsWith('card-') ? await api('POST', 'cards', { type: d.type.slice(5), page: SC.page, ...scFreeSpot('module') })
       : d.type === 'sprinkler' ? await api('POST', 'sprinklers', { page: SC.page, ...scFreeSpot('module') })
       : d.type === 'action' ? await api('POST', 'actions', { page: SC.page, ...scFreeSpot('module') })
+      : d.type === 'colour' ? await api('POST', 'colours', { page: SC.page, ...scFreeSpot('module') })
       : d.type === 'scenes' ? await api('POST', 'scenerules', { page: SC.page, device: scSceneDevice(), ...scFreeSpot('module') })
       : d.type === 'panel' ? await api('POST', 'panels', { page: SC.page, ...scFreeSpot('module') })
       : d.type === 'screen' ? await api('POST', 'screens', { page: SC.page, ...scFreeSpot('module') })
@@ -2237,6 +2271,27 @@ const SC_ACTIONS = {
   delscenes: async (d) => {
     if (!confirm('Dit blok Scènes verwijderen? De scènes zelf blijven bewaard; het apparaat start ze niet meer vanzelf en zijn slots worden gewist.')) return;
     await api('DELETE', `scenerules/${d.id}`);
+    SC.sel = null;
+    await refresh();
+  },
+  colapply: async (d) => { // dezelfde kleur nog eens naar alle lampen, bv. nadat een lamp weer aan het net hing
+    try {
+      const r = await api('PUT', `colours/${d.id}`, { apply: true });
+      toast(r.result.text, r.result.ok ? 4000 : 7000);
+    } finally {
+      SC.force = true;
+      await refresh();
+    }
+  },
+  colrm: async (d) => {
+    const b = scBlock(`u:${d.id}`);
+    await api('PUT', `colours/${d.id}`, { targets: b.targets.filter((_, i) => i !== +d.i) });
+    SC.force = true;
+    await refresh();
+  },
+  delcolour: async (d) => {
+    if (!confirm('Dit kleurblok verwijderen? De lampen houden de kleur die ze nu hebben.')) return;
+    await api('DELETE', `colours/${d.id}`);
     SC.sel = null;
     await refresh();
   },
@@ -2944,6 +2999,7 @@ document.addEventListener('change', (ev) => {
         else if (b.kind === 'espdev') await api('PUT', `espdev/${b.id}`, { name });
         else if (b.kind === 'card') await api('PUT', `cards/${b.id}`, { name });
         else if (b.kind === 'action') await api('PUT', `actions/${b.id}`, { name });
+        else if (b.kind === 'colour') await api('PUT', `colours/${b.id}`, { name });
         else if (b.kind === 'scenes') await api('PUT', `scenerules/${b.id}`, { name });
         else if (b.kind === 'timer') await api('PUT', `timers/${b.id}`, { name, days: b.days });
         else if (!name) throw new Error('Een lamp heeft een naam nodig');
@@ -2999,6 +3055,26 @@ document.addEventListener('change', (ev) => {
     } else patch = { [d.spfield]: d.spfield === 'enabled' ? t.checked : d.spfield === 'start' ? t.value : +t.value };
     t.blur();
     act(() => scSaveSprinkler(b, patch))();
+  }
+  const colour = SC.sel && scBlock(SC.sel) && scBlock(SC.sel).kind === 'colour' ? scBlock(SC.sel) : null;
+  if (t.dataset && t.dataset.cofield && colour) {
+    const f = t.dataset.cofield, value = t.value;
+    if (f === 'add' && !value) return;
+    t.blur();
+    act(async () => {
+      try {
+        if (f === 'add') {
+          const [device, dp] = [value.slice(0, value.lastIndexOf('|')), value.slice(value.lastIndexOf('|') + 1)];
+          await api('PUT', `colours/${colour.id}`, { targets: [...colour.targets, { device, dp }] });
+        } else {
+          const r = await api('PUT', `colours/${colour.id}`, { color: value, apply: true }); // een kleur kiezen is toepassen
+          toast(r.result.text, r.result.ok ? 4000 : 7000);
+        }
+      } finally {
+        SC.force = true;
+        await refresh();
+      }
+    })();
   }
   const action = SC.sel && scBlock(SC.sel) && scBlock(SC.sel).kind === 'action' ? scBlock(SC.sel) : null;
   if (t.dataset && t.dataset.acfield && action) {

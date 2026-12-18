@@ -9,6 +9,7 @@ Schrijven kan alleen op een datapunt dat in het datamodel beschrijfbaar is. Zond
 from __future__ import annotations
 
 import asyncio
+import colorsys
 import json
 import logging
 import os
@@ -115,6 +116,50 @@ def parse_model(text: str) -> dict:
 
 def _slug(name: str) -> str:
     return re.sub(r"[^a-z0-9]+", "_", name.lower()).strip("_")[:24] or "toestel"
+
+
+# ------------------------------------------------------------ kleur van een lamp
+# `colour_data` (en `colour_data_v2`) is geen RGB maar HSV als hex-tekst. Twee vormen, te herkennen aan de lengte:
+#   12 tekens  HHHH SSSS VVVV        H 0-360, S en V 0-1000  (v2, en ook veel lampen die het datapunt nog `colour_data` noemen)
+#   14 tekens  RRGGBB HHHH SS VV     H 0-360, S en V 0-255   (de oude vorm; de RGB vooraan is de kleur op volle helderheid)
+# Wit is dus geen kleur maar een andere `work_mode`: `colour_data` blijft staan terwijl de lamp wit brandt.
+COLOUR_CODES = ("colour_data", "colour_data_v2")
+COLOUR_RE = re.compile(r"^#?([0-9a-fA-F]{6})$")
+
+
+def is_colour(de: dict | None) -> bool:
+    return bool(de) and de.get("type") == "string" and de.get("code") in COLOUR_CODES
+
+
+def _hsv(raw) -> tuple[float, float, float] | None:
+    """(h, s, v) elk 0..1, of None als dit geen herkenbare kleurwaarde is."""
+    if not isinstance(raw, str) or not re.fullmatch(r"[0-9a-fA-F]+", raw):
+        return None
+    if len(raw) == 12:
+        h, s, v = int(raw[0:4], 16) / 360, int(raw[4:8], 16) / 1000, int(raw[8:12], 16) / 1000
+    elif len(raw) == 14:
+        h, s, v = int(raw[6:10], 16) / 360, int(raw[10:12], 16) / 255, int(raw[12:14], 16) / 255
+    else:
+        return None
+    return min(h, 1.0), min(s, 1.0), min(v, 1.0)
+
+
+def colour_to_hex(raw) -> str | None:
+    """`colour_data` -> "#rrggbb" zoals de lamp hem toont, of None."""
+    hsv = _hsv(raw)
+    if not hsv:
+        return None
+    return "#%02x%02x%02x" % tuple(round(c * 255) for c in colorsys.hsv_to_rgb(*hsv))
+
+
+def hex_to_colour(rgb: str, like) -> str:
+    """"#rrggbb" -> `colour_data` in dezelfde vorm als wat de lamp nu meldt (`like`); zonder bekende vorm de 12-tekenvorm."""
+    r, g, b = (int(rgb.lstrip("#")[i:i + 2], 16) / 255 for i in (0, 2, 4))
+    h, s, v = colorsys.rgb_to_hsv(r, g, b)
+    if isinstance(like, str) and len(like) == 14:
+        full = "".join(f"{round(c * 255):02x}" for c in colorsys.hsv_to_rgb(h, s, 1.0))
+        return f"{full}{round(h * 360):04x}{round(s * 255):02x}{round(v * 255):02x}"
+    return f"{round(h * 360):04x}{round(s * 1000):04x}{round(v * 1000):04x}"
 
 
 class TuyaHub:
@@ -443,6 +488,8 @@ class TuyaHub:
                 rw = de.get("access") == "rw" and not de.get("hide") and (de.get("type") == "bool" or (de.get("type") == "enum" and bool(de.get("options"))) or (de.get("type") == "value" and de.get("min") is not None and de.get("max") is not None))
                 points.append({"dp": dp, "code": de.get("code") or "", "name": de.get("name") or f"Datapunt {dp}", "value": self._shown(de, v), "unit": de.get("unit", ""), "rw": rw, "hide": bool(de.get("hide")) or de.get("type") == "raw", "diag": bool(de.get("diag")),
                                "type": de.get("type") or "", "options": de.get("options") or [],
+                               # een lamp: de kleur als #rrggbb, en of je hem kunt instellen. `rw` blijft uit: het datapunt is geen 0/1 of getal voor een poort
+                               "colour": colour_to_hex(v) if is_colour(de) else None, "colour_rw": is_colour(de) and de.get("access") == "rw" and not de.get("hide"),
                                "min": de["min"] / 10 ** scale if rw and de.get("min") is not None else None, "max": de["max"] / 10 ** scale if rw and de.get("max") is not None else None, "step": 1 / 10 ** scale})
             out.append({"id": did, "name": dev["name"], "device_id": dev.get("device_id", ""), "host": dev.get("host", ""), "version": c.version if c else dev.get("version"),
                         "product": PRODUCTS[dev["product"]][0] if dev.get("product") in PRODUCTS else "", "has_key": bool(dev.get("key")), "configured": self._complete(dev),
@@ -554,12 +601,29 @@ class TuyaHub:
         """Eén opdracht, uit HA of uit de zijbalk. De stand verandert pas als het toestel hem meldt."""
         if did not in self.devices:
             raise ModelError("onbekend toestel")
-        value = self.convert(self._defs(did).get(dp), payload)
-        if value is None:
-            raise ModelError(f"opdracht {payload!r} is niet toegestaan")
+        defs = self._defs(did)
+        if is_colour(defs.get(dp)):
+            dps = self._colour_dps(did, dp, defs, payload)
+        else:
+            value = self.convert(defs.get(dp), payload)
+            if value is None:
+                raise ModelError(f"opdracht {payload!r} is niet toegestaan")
+            dps = {dp: value}
         c = self.clients.get(did)
-        if not c or not c.set_dps({dp: value}):
+        if not c or not c.set_dps(dps):
             raise ModelError("niet verstuurd: geen verbinding met het toestel")
+
+    def _colour_dps(self, did: str, dp: str, defs: dict, payload: str) -> dict:
+        """"#rrggbb" -> `colour_data`, en de lamp in kleurmodus: in `white` doet hij er anders niets mee."""
+        de = defs[dp]
+        m = COLOUR_RE.match(payload.strip())
+        if de.get("access") != "rw" or de.get("hide") or not m:
+            raise ModelError(f"opdracht {payload!r} is niet toegestaan: een kleur is #rrggbb, op een beschrijfbaar kleurpunt")
+        out = {dp: hex_to_colour(m[1], self.values.get(did, {}).get(dp))}
+        mode = next((k for k, x in defs.items() if x.get("code") == "work_mode" and x.get("access") == "rw" and "colour" in (x.get("options") or [])), None)
+        if mode:
+            out[mode] = "colour"
+        return out
 
     @staticmethod
     def convert(de: dict | None, payload: str):

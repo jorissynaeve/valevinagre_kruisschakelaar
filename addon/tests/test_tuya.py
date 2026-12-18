@@ -360,6 +360,102 @@ def test_a_writable_point_without_limits_is_not_offered_as_control(tmp_path):
     assert not hub.status()[0]["points"][0]["rw"]
 
 
+# Een RGB-lamp zoals de LD - WiFi in de voortuin: de standaard Tuya-datapunten 20..28.
+RGB_LAMP = {"services": [{"properties": [
+    {"abilityId": 20, "code": "switch_led", "accessMode": "rw", "typeSpec": {"type": "bool"}},
+    {"abilityId": 21, "code": "work_mode", "accessMode": "rw", "typeSpec": {"type": "enum", "range": ["white", "colour", "scene", "music"]}},
+    {"abilityId": 22, "code": "bright_value", "accessMode": "rw", "typeSpec": {"type": "value", "min": 10, "max": 1000, "scale": 0}},
+    {"abilityId": 24, "code": "colour_data", "accessMode": "rw", "typeSpec": {"type": "string", "maxlen": 255}},
+    {"abilityId": 25, "code": "scene_data", "accessMode": "rw", "typeSpec": {"type": "string", "maxlen": 255}},
+]}]}
+LAMP = {"name": "LD - WiFi", "device_id": DEV, "host": "192.0.2.2", "key": KEY.decode(), "version": "3.4", "model": json.dumps(RGB_LAMP)}
+
+
+@pytest.mark.parametrize("raw,want", [
+    ("000503e803e8", "#ff1500"),   # H 5, S 1000, V 1000: rood met een tikje oranje (de eerste lamp)
+    ("000003e803e8", "#ff0000"),   # H 0: gewoon rood. Wit is een andere work_mode, geen kleur
+    ("007803e803e8", "#00ff00"),   # H 120
+    ("00f003e803e8", "#0000ff"),   # H 240
+    ("0000000003e8", "#ffffff"),   # S 0: wit
+    ("000003e80000", "#000000"),   # V 0
+    ("ff00000000ffff", "#ff0000"),  # de oude 14-tekenvorm: RRGGBB HHHH SS VV
+    ("xyz", None), ("", None), (None, None), ("0005", None),
+])
+def test_colour_data_is_hsv_and_shown_as_rgb(raw, want):
+    from kkaddon.tuyahub import colour_to_hex
+    assert colour_to_hex(raw) == want
+
+
+@pytest.mark.parametrize("rgb,like,want", [
+    ("#ff0000", "000503e803e8", "000003e803e8"),
+    ("#00ff00", "000503e803e8", "007803e803e8"),
+    ("#0000ff", None, "00f003e803e8"),            # nog geen waarde bekend: de 12-tekenvorm
+    ("#ffffff", "000503e803e8", "0000000003e8"),
+    ("0000ff", "000503e803e8", "00f003e803e8"),   # de # mag ontbreken
+    ("#ff0000", "ff00000000ffff", "ff00000000ffff"),  # de oude vorm blijft de oude vorm
+])
+def test_rgb_goes_back_into_the_form_the_lamp_uses(rgb, like, want):
+    from kkaddon.tuyahub import hex_to_colour
+    assert hex_to_colour(rgb, like) == want
+
+
+def test_every_colour_survives_the_round_trip():
+    from kkaddon.tuyahub import colour_to_hex, hex_to_colour
+    for rgb in ("#ff1500", "#12ab34", "#808080", "#010203", "#fedcba", "#00ffee"):
+        back = colour_to_hex(hex_to_colour(rgb, "000503e803e8"))
+        assert all(abs(int(rgb[i:i + 2], 16) - int(back[i:i + 2], 16)) <= 1 for i in (1, 3, 5)), (rgb, back)  # S en V zijn op 1/1000 nauwkeurig
+
+
+def test_a_lamp_offers_its_colour_and_sets_it_with_the_colour_mode(tmp_path):
+    hub, did = hub_with(tmp_path, LAMP, {"20": True, "21": "white", "22": 713, "24": "000503e803e8", "25": "225a5a0100"})
+    pts = {p["code"]: p for p in hub.status()[0]["points"]}
+    assert pts["colour_data"]["colour"] == "#ff1500" and pts["colour_data"]["colour_rw"]
+    assert not pts["colour_data"]["rw"], "geen poort: dat is een 0/1 of een getal"
+    assert pts["scene_data"]["colour"] is None and not pts["scene_data"]["colour_rw"] and pts["bright_value"]["colour"] is None
+
+    class C:
+        sent = []
+        def set_dps(self, dps):
+            self.sent.append(dps)
+            return True
+
+    hub.clients[did] = C()
+    hub.set(did, "24", "#00ff00")
+    assert C.sent == [{"24": "007803e803e8", "21": "colour"}], "kleur en kleurmodus in één opdracht"
+    assert hub.command(f"kruisschakelaars/tuya/{did}/24/set", "#0000FF") and C.sent[-1] == {"24": "00f003e803e8", "21": "colour"}
+
+
+@pytest.mark.parametrize("payload", ["rood", "#ff00", "#gg0000", "", "#ff0000ff", "000503e803e8"])
+def test_a_colour_must_be_rrggbb(tmp_path, payload):
+    hub, did = hub_with(tmp_path, LAMP, {"20": True, "21": "colour", "24": "000503e803e8"})
+    with pytest.raises(ModelError, match="toegestaan"):
+        hub.set(did, "24", payload)
+
+
+def test_a_lamp_without_a_colour_mode_still_gets_its_colour(tmp_path):
+    only = {"services": [{"properties": [{"abilityId": 5, "code": "colour_data_v2", "accessMode": "rw", "typeSpec": {"type": "string"}}]}]}
+    hub, did = hub_with(tmp_path, {**LAMP, "model": json.dumps(only)}, {"5": "000003e803e8"})
+
+    class C:
+        sent = []
+        def set_dps(self, dps):
+            self.sent.append(dps)
+            return True
+
+    hub.clients[did] = C()
+    hub.set(did, "5", "#00ff00")
+    assert C.sent == [{"5": "007803e803e8"}]
+
+
+def test_a_read_only_colour_is_shown_but_not_set(tmp_path):
+    ro = {"services": [{"properties": [{"abilityId": 5, "code": "colour_data", "accessMode": "ro", "typeSpec": {"type": "string"}}]}]}
+    hub, did = hub_with(tmp_path, {**LAMP, "model": json.dumps(ro)}, {"5": "000003e803e8"})
+    p = hub.status()[0]["points"][0]
+    assert p["colour"] == "#ff0000" and not p["colour_rw"]
+    with pytest.raises(ModelError, match="toegestaan"):
+        hub.set(did, "5", "#00ff00")
+
+
 def test_scaled_number_is_converted_back():
     assert TuyaHub.convert({"access": "rw", "type": "value", "scale": 1, "min": 0, "max": 1000}, "23.5") == 235
 

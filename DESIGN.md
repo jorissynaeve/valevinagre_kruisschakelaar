@@ -571,6 +571,16 @@ Code: `points.py` (een datapunt lezen en zetten, hier of bij een andere installa
 - Getest met unit-tests (`test_values.py`: logica, model, de routine stap voor stap, kaarten hier en van een andere installatie) en met de add-on en een nagebootste lader en stroommeter in een browser: de keten Tuya-waarde → Groter dan → Tuya instellen zette de laadstroom op 8 en 16 A, niet vaker dan het interval.
 - Niet tegen de echte lader en meter. Niet ondersteund: hysterese, een waarde vergelijken met een andere waarde, een enum vergelijken (alleen getallen en aan/uit), een datapunt als tekst op het Energie-schema.
 
+### Kleur (RGB) (0.67)
+
+Code: `colours.py` en `model.colours` (blok `u:<id>`, `schema.py`, `static/schema.js`), `tuyahub.py` (`colour_to_hex`, `hex_to_colour`, `set`), `tests/test_colours.py` en de kleurtests in `tests/test_tuya.py`.
+
+- `colour_data` (en `colour_data_v2`) is **HSV als hex-tekst**, geen RGB: 12 tekens `HHHH SSSS VVVV` (H 0-360, S en V 0-1000; ook veel lampen die het datapunt nog `colour_data` noemen) of 14 tekens `RRGGBB HHHH SS VV` (S en V 0-255, de oude vorm). De vorm volgt de lengte van wat de lamp nu meldt. Wit is geen kleur maar een andere `work_mode`: `colour_data` blijft staan terwijl de lamp wit brandt.
+- `TuyaHub.status()` geeft per kleurpunt `colour` (`#rrggbb`) en `colour_rw`; `rw` blijft uit, want een poort verwacht een 0/1 of getal en een kleur is geen van beide. `set()` neemt `#rrggbb` aan en stuurt `colour_data` samen met `work_mode = colour` in **één** opdracht (zonder dat laatste doet een lamp in `white` niets). Aan zetten doet het niet.
+- Het blok is een afstandsbediening: kleur en een lijst lampen (`{device, dp}`, hier of `r:<huis>:y:<id>`), geen ingangen. De kleur gaat **alleen** naar de lampen op een expliciet `apply` (`PUT /api/colours/<id>` met `"apply": true`), nooit bij opstarten of bij een wijziging van het model. Een lamp die weigert houdt de rest niet tegen; de status zegt `n van m`.
+- Het blok `u:` moet in `BLOCK_RE` (`model.py`) staan, anders weigert `set_schema` de plaatsing.
+- Getest met unit-tests en in een browser tegen de echte pagina met twee nagebootste LD-lampen: aanmaken, lampen kiezen, kleur kiezen (`#3366ff` → `00e1 0320 03e8` + `work_mode colour` naar beide), een lamp weghalen, opnieuw toepassen. **Niet** op de echte LD-lampen: of `colour_data` daar `rw` is en of de lamp de 12-tekenvorm gebruikt, staat in hun datamodel.
+
 ## 31. Airco's met een Gree-module (0.17)
 
 Code: `gree.py` (protocol en verbinding), `greehub.py` (toestellen, ingangen, uitgangen, entiteiten), blok `w:<id>` (`schema.py`, `static/schema.js`), `tests/test_gree.py`.
