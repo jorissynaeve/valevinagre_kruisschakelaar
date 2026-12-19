@@ -1037,19 +1037,20 @@ function scScenes(b) {
       ${src ? `<text class="bkt away" x="${b.x + 11}" y="${y + 4}" data-sc="go" data-k="${esc(src.key)}">${esc(scCut(p.label, 9))}: ${esc(scCut(src.name, 13))} (${esc(src.out)})<title>${esc(src.name)} geeft nu ${esc(src.out)}</title></text>`
     : `<text class="ptl" x="${b.x + 11}" y="${y + 4}">+ ${esc(scCut(p.label, 22))}</text>`}`;
   }).join('');
-  const lamps = b.lamps || [], strip = !!b.device || !lamps.length; // zonder ledstrip en zonder lampen blijft de scène-rij staan: dan is het blok nog leeg
-  const badge = b.device ? (b.ready ? scCut(b.device_name, 14) : 'geen scènes') : lamps.length ? `${lamps.length} ${lamps.length === 1 ? 'lamp' : 'lampen'}` : 'geen apparaat';
-  const cs = b.colour_status, shown = b.active_colour || b.colour;
-  const sceneRow = strip ? `<text class="bkt" x="${b.x + 11}" y="${rowY(b, b.ports.length) + 4}">▶ ${esc(b.active_name ? scCut(b.active_name, 28) : 'geen scène')}<title>${b.rules.length} regels, de eerste die klopt bepaalt de scène</title></text>` : '';
-  const lampRow = lamps.length ? `<rect x="${b.x + 12}" y="${rowY(b, b.ports.length + (strip ? 1 : 0)) - 9}" width="22" height="16" rx="4" fill="${esc(shown)}" stroke="rgba(0,0,0,.35)"><title>${esc(shown)}${b.active_colour ? ' (door een regel gekozen)' : ''}</title></rect>
-    <text class="bkt" x="${b.x + 42}" y="${rowY(b, b.ports.length + (strip ? 1 : 0)) + 4}">→ ${esc(scCut(lamps.length === 1 ? b.labels[0] : `${lamps.length} lampen`, 24))}<title>${esc(b.labels.join('\n'))}</title></text>` : '';
+  const lamp = b.type === 'lamp', lamps = b.lamps || [], y = rowY(b, b.ports.length);
+  const badge = lamp ? (lamps.length ? `${lamps.length} ${lamps.length === 1 ? 'lamp' : 'lampen'}` : 'geen lampen') : b.device ? (b.ready ? scCut(b.device_name, 14) : 'geen scènes') : 'geen apparaat';
+  const cs = b.colour_status;
+  const last = lamp
+    ? `<rect x="${b.x + 12}" y="${y - 9}" width="22" height="16" rx="4" fill="${b.active_colour ? esc(b.active_colour) : 'none'}" stroke="rgba(0,0,0,.35)"><title>${b.active_colour ? `${esc(b.active_colour)} (door een regel gekozen)` : 'geen scène gekozen'}</title></rect>
+      <text class="bkt" x="${b.x + 42}" y="${y + 4}">${esc(scCut(b.active_name ? `${b.active_name} → ${lamps.length === 1 ? b.labels[0] : `${lamps.length} lampen`}` : 'geen scène', 26))}<title>${esc(b.labels.join('\n') || 'Kies lampen in de zijbalk')}</title></text>`
+    : `<text class="bkt" x="${b.x + 11}" y="${y + 4}">▶ ${esc(b.active_name ? scCut(b.active_name, 28) : 'geen scène')}<title>${b.rules.length} regels, de eerste die klopt bepaalt de scène</title></text>`;
   return `<g class="bk scn t-spr ${SC.sel === b.key ? 'sel' : ''}" data-block="${esc(b.key)}">
     <rect class="bkbox" x="${b.x}" y="${b.y}" width="${SW_W}" height="${scH(b)}" rx="8"/>
     <rect class="bkhead" x="${b.x}" y="${b.y}" width="${SW_W}" height="${SC_HEAD}" rx="8"/>
     <text class="bkn" x="${b.x + 12}" y="${b.y + 18}">${esc(scCut(b.name, 20))}</text>
-    <text class="bkbadge ${b.ready || (lamps.length && !b.device) ? 'ok' : ''}" x="${b.x + SW_W - 12}" y="${b.y + 18}" text-anchor="end">${esc(badge)}</text>
-    ${lamps.length && !cs.ok ? `<text class="bkbadge" x="${b.x + SW_W - 12}" y="${b.y + 32}" text-anchor="end">mislukt<title>${esc(cs.text)}</title></text>` : ''}
-    <text class="bks" x="${b.x + 12}" y="${b.y + 34}">Scènes${b.unsure ? ' · onzeker' : ''}</text>${rows}${sceneRow}${lampRow}</g>`;
+    <text class="bkbadge ${lamp ? (lamps.length ? 'ok' : '') : b.ready ? 'ok' : ''}" x="${b.x + SW_W - 12}" y="${b.y + 18}" text-anchor="end">${esc(badge)}</text>
+    ${lamp && lamps.length && !cs.ok ? `<text class="bkbadge" x="${b.x + SW_W - 12}" y="${b.y + 32}" text-anchor="end">mislukt<title>${esc(cs.text)}</title></text>` : ''}
+    <text class="bks" x="${b.x + 12}" y="${b.y + 34}">Scènes · ${lamp ? 'lampen' : 'ledstrip'}${b.unsure ? ' · onzeker' : ''}</text>${rows}${last}</g>`;
 }
 
 const SC_HELP = {
@@ -1468,7 +1469,7 @@ const SC_MENU = [
   ['Rekenen', [['add', 'Optellen', 'tijd + tijd'], ['sub', 'Aftrekken', 'tijd − tijd']]],
   ['Vergelijken', [['between', 'Tussen', '1 tussen twee tijden'], ['after', 'Na', '1 na een tijd'], ['before', 'Voor', '1 voor een tijd'], ['above', 'Groter dan', '1 boven een grens'], ['below', 'Kleiner dan', '1 onder een grens']]],
   ['Logica', [['and', 'En', '1 als beide 1 zijn'], ['or', 'Of', '1 als een van beide 1 is']]],
-  ['Routines', [['sprinkler', 'Sprinkler', 'zones na elkaar, in cycli'], ['action', 'Tuya instellen', 'een 0/1 zet een datapunt'], ['scenes', 'Scènes', 'regels die een scène of een kleur kiezen: ledstrip, RGB-lampen']]],
+  ['Routines', [['sprinkler', 'Sprinkler', 'zones na elkaar, in cycli'], ['action', 'Tuya instellen', 'een 0/1 zet een datapunt'], ['scenes', 'Scènes (ledstrip)', 'regels die kiezen welke scène een ledstrip speelt'], ['lampscenes', 'Scènes (lampen)', 'regels die kiezen welke kleur Tuya-lampen krijgen']]],
   ['Kaarten', [['card-grid', 'Knoppen', 'lampen, schakelaars, subpagina\'s'], ['card-charger', 'Laadpaal', 'start/stop, kWh en prijs'], ['card-saver', 'Screensaver', 'klok en weer'], ['card-airco', 'Airco', 'thermostaat voor het paneel'],
     ['card-power', 'Energie', 'verbruik en opbrengst'], ['card-qr', 'Wifi (QR)', 'gastnetwerk']]],
 ];
@@ -2145,6 +2146,7 @@ const SC_ACTIONS = {
       : d.type === 'sprinkler' ? await api('POST', 'sprinklers', { page: SC.page, ...scFreeSpot('module') })
       : d.type === 'action' ? await api('POST', 'actions', { page: SC.page, ...scFreeSpot('module') })
       : d.type === 'scenes' ? await api('POST', 'scenerules', { page: SC.page, device: scSceneDevice(), ...scFreeSpot('module') })
+      : d.type === 'lampscenes' ? await api('POST', 'scenerules', { page: SC.page, type: 'lamp', ...scFreeSpot('module') })
       : d.type === 'panel' ? await api('POST', 'panels', { page: SC.page, ...scFreeSpot('module') })
       : d.type === 'screen' ? await api('POST', 'screens', { page: SC.page, ...scFreeSpot('module') })
       : d.type === 'tuya' ? await api('POST', 'tuya', { page: SC.page, ...scFreeSpot('module') })

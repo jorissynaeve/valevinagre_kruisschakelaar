@@ -414,8 +414,8 @@ def _scene_blocks(snap: dict) -> list[dict]:
         out.append({"key": f"q:{b['id']}", "kind": "scenes", "source": "scenes", "id": b["id"], "name": b["name"], "tech": "Scènes", "alias": "", "room": "", "online": b["online"],
                     "device": b["device"], "device_name": b["device_name"], "ready": b["ready"], "active": b["active"], "active_rule": b["active_rule"],
                     "active_name": next((r["scene_name"] for r in b["rules"] if r["on"]), ""), "active_colour": b["active_colour"],
-                    "unsure": b["unsure"], "defs": b["inputs"], "rules": b["rules"], "inext": b["inext"], "rows": len(b["inputs"]) + (1 if b["device"] or not lamps else 0) + (1 if lamps else 0),
-                    "lamps": lamps, "labels": [_device_label(snap, t["device"], t["dp"]) for t in lamps], "colour": b["colour"], "colour_status": b["colour_status"],
+                    "unsure": b["unsure"], "defs": b["inputs"], "rules": b["rules"], "inext": b["inext"], "rows": len(b["inputs"]) + 1, "type": b["type"],
+                    "lamps": lamps, "labels": [_device_label(snap, t["device"], t["dp"]) for t in lamps], "colour_status": b["colour_status"],
                     "ports": [{"name": i["id"], "type": i["kind"], "label": i["name"], "ref": i["ref"], "value": i["value"]} for i in b["inputs"]]})
     return out
 

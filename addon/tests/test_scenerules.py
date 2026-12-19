@@ -7,7 +7,7 @@ import pytest
 
 from kkaddon import scenerules as sr
 from kkaddon.model import ModelError
-from tests.test_scenehub import NIGHT, RAINBOW, WAKE, Clock, calls, cycle, env, fill, local, settle, shutdown, switch  # noqa: F401
+from tests.test_scenehub import NIGHT, RAINBOW, WAKE, Clock, add_scene, calls, cycle, env, fill, local, settle, shutdown, switch  # noqa: F401
 
 
 def block(inputs, rules):
@@ -113,7 +113,7 @@ def at(r, clock, epoch):
 async def kids(tmp_path, monkeypatch):
     """Het voorbeeld van de kidswekker: ingang 1 aan en de tijd tussen 19:00 en 21:00 is scène A (statisch), tussen 21:00 en 07:00 scène B (regenboog)."""
     r, hub, esp, did, clock = await env(tmp_path, monkeypatch)
-    a, b = hub.scn.add({"name": "Avond", "def": NIGHT}), hub.scn.add({"name": "Nacht", "def": RAINBOW})
+    a, b = add_scene(hub, {"name": "Avond", "def": NIGHT}), add_scene(hub, {"name": "Nacht", "def": RAINBOW})
     setter, src = switch(r)
     t = {k: r.model.add_module("time", k, v) for k, v in (("Van", "19:00"), ("Midden", "21:00"), ("Tot", "07:00"))}
     bid = hub.scn.add_block({"name": "Kidswekker", "device": did, "inputs": [{"name": "Slapen", "kind": "bool", "ref": src}, {"name": "Van", "kind": "time", "ref": f"m:{t['Van']}"},
@@ -215,7 +215,7 @@ def test_a_wake_rule_starts_minutes_before_the_wake_time_and_stops_after(tmp_pat
     async def go():
         r, hub, esp, did, clock = await env(tmp_path, monkeypatch)
         try:
-            w = hub.scn.add({"name": "Wekker", "def": RAINBOW})  # een scène die niet vanzelf eindigt
+            w = add_scene(hub, {"name": "Wekker", "def": RAINBOW})  # een scène die niet vanzelf eindigt
             t7 = r.model.add_module("time", "Wekker", "07:00")
             bid = hub.scn.add_block({"device": did, "inputs": [{"name": "Wekker", "kind": "time", "ref": f"m:{t7}"}]})
             hub.scn.update_block(bid, {"rules": [{"scene": w, "when": [{"op": "wake", "in": "i1", "before": 20, "hold": 30}]}]})
@@ -246,7 +246,7 @@ def test_a_wake_timer_starts_x_minutes_earlier_live_and_on_the_device(tmp_path, 
     async def go():
         r, hub, esp, did, clock = await env(tmp_path, monkeypatch)
         try:
-            w = hub.scn.add({"name": "Wekker", "def": WAKE, "release": "finish"})
+            w = add_scene(hub, {"name": "Wekker", "def": WAKE, "release": "finish"})
             tm = r.model.save_timer(None, "Schooldag", {"tue": [{"from": "07:00", "to": "08:00"}], "wed": [{"from": "07:00", "to": "08:00"}]})
             bid = hub.scn.add_block({"device": did, "inputs": [{"name": "Wekker", "kind": "bool", "ref": f"t:{tm}"}]})
             hub.scn.update_block(bid, {"rules": [{"scene": w, "when": [{"op": "wake", "in": "i1", "before": 15}]}]})
@@ -276,7 +276,7 @@ def test_a_timer_rule_gets_a_schedule_but_a_rule_with_more_conditions_does_not(t
     async def go():
         r, hub, esp, did, clock = await env(tmp_path, monkeypatch)
         try:
-            w = hub.scn.add({"name": "Wekker", "def": WAKE, "release": "finish"})
+            w = add_scene(hub, {"name": "Wekker", "def": WAKE, "release": "finish"})
             tm = r.model.save_timer(None, "Schooldag", {d: [{"from": "07:00", "to": "08:00"}] for d in ("mon", "tue", "wed", "thu", "fri")})
             setter, src = switch(r)
             bid = hub.scn.add_block({"device": did, "inputs": [{"name": "Wekker", "kind": "bool", "ref": f"t:{tm}"}, {"name": "Aan", "kind": "bool", "ref": src}]})
@@ -352,7 +352,7 @@ def test_night_still_starts_when_loxone_switches_off_and_on_again_while_the_alar
     async def go():
         from kkaddon.loxonehub import LoxoneHub
         r, hub, esp, did, clock = await env(tmp_path, monkeypatch)
-        wake, night = hub.scn.add({"name": "Wekker", "def": NIGHT}), hub.scn.add({"name": "Nacht", "def": RAINBOW})
+        wake, night = add_scene(hub, {"name": "Wekker", "def": NIGHT}), add_scene(hub, {"name": "Nacht", "def": RAINBOW})
         lox = LoxoneHub(tmp_path, r.engine, hub, port=0)
         lox.miniserver = "127.0.0.1"
         lox.add_signal("slapen", {"dir": "in", "ref": "x:slapen", "kind": "bool"})
@@ -390,7 +390,7 @@ def test_night_still_starts_when_loxone_switches_off_and_on_again_while_the_alar
 async def capped(tmp_path, monkeypatch, definition):
     """Een blok met een regel `Slapen is 1` -> een scène; de scène speelt (gestart door de regel)."""
     r, hub, esp, did, clock = await env(tmp_path, monkeypatch)
-    sid = hub.scn.add({"name": "Lamp", "def": definition})
+    sid = add_scene(hub, {"name": "Lamp", "def": definition})
     setter, src = switch(r)
     bid = hub.scn.add_block({"name": "K", "device": did, "inputs": [{"name": "Slapen", "kind": "bool", "ref": src}]})
     hub.scn.update_block(bid, {"rules": [{"scene": sid, "when": [{"op": "on", "in": "i1"}]}]})

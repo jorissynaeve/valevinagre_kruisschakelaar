@@ -119,6 +119,13 @@ def switch(r):
     return (lambda on: r.model.set_module(n, value=1 if on else 0)), f"m:{hi}"
 
 
+def add_scene(hub, b):
+    """Een scène zonder blok, zoals de bibliotheek van voor 0.69 hem had: het eerste blok dat ze in een regel zet, krijgt haar (SceneHub._claim)."""
+    sid = hub.scn.lib.add(b)
+    hub._poke()
+    return sid
+
+
 def wire(hub, did, sid, ref):
     """Een scène starten door een 0/1-bron (zoals voor 0.45 een ingang op het apparaatblok): een blok Scènes bij dit apparaat met een ingang en de regel `ingang = 1`
     voor deze scène. `ref` None haalt de ingang en de regel weg."""
@@ -202,7 +209,7 @@ def test_a_device_without_scenes_has_no_scene_features(tmp_path, monkeypatch):
         r, hub, esp, did, clock = await env(tmp_path, monkeypatch, esp=pool(), manual=False)
         try:
             assert hub.devices[did]["scn"] == {"sel": [], "slots": {}, "cap": None}
-            sid = hub.scn.add({"name": "Nacht", "def": NIGHT})
+            sid = add_scene(hub, {"name": "Nacht", "def": NIGHT})
             with pytest.raises(ModelError, match="meldt geen scènes"):
                 hub.scn.select(did, [sid])
             with pytest.raises(ModelError, match="meldt geen scènes"):
@@ -268,7 +275,7 @@ def test_library_crud_never_reuses_an_id_and_validates(tmp_path):
     b = lib.add({"name": "Wekker", "def": WAKE, "release": "finish"})
     assert (a, b) == ("s1", "s2") and lib.items["s1"]["name"] == "Nachtlicht" and lib.items["s1"]["release"] == "stop" and lib.items["s2"]["release"] == "finish"
     raw = json.loads((tmp_path / "scenes.json").read_text(encoding="utf-8"))
-    assert raw["next"] == 3 and raw["scenes"]["s2"] == {"name": "Wekker", "def": WAKE, "release": "finish"}
+    assert raw["next"] == 3 and raw["scenes"]["s2"] == {"name": "Wekker", "def": WAKE, "release": "finish", "owner": ""}
     assert lib.hashes["s1"] == sc.hash_hex(sc.compile_def(NIGHT)) and lib.bytes["s2"] == sc.compile_def(WAKE)
     assert lib.remove("s2") is True and lib.remove("s2") is False
     assert lib.add({"name": "Regenboog", "def": RAINBOW}) == "s3", "een id wordt nooit hergebruikt"
@@ -332,7 +339,7 @@ def test_selection_assigns_stable_slots_that_are_never_reused_while_selected(tmp
     async def go():
         r, hub, esp, did, clock = await env(tmp_path, monkeypatch)
         try:
-            ids = [hub.scn.add({"name": f"Scène {i}", "def": NIGHT if i else WAKE}) for i in range(4)]
+            ids = [add_scene(hub, {"name": f"Scène {i}", "def": NIGHT if i else WAKE}) for i in range(4)]
             s1, s2, s3, s4 = ids
             hub.scn.select(did, [s1, s2])
             assert hub.devices[did]["scn"]["slots"] == {s1: 1, s2: 2}
@@ -358,7 +365,7 @@ def test_too_many_scenes_keep_their_row_with_a_message_until_a_slot_is_free(tmp_
     async def go():
         r, hub, esp, did, clock = await env(tmp_path, monkeypatch, esp=kidswekker(slots=2))
         try:
-            a, b, c = (hub.scn.add({"name": n, "def": NIGHT}) for n in ("A", "B", "C"))
+            a, b, c = (add_scene(hub, {"name": n, "def": NIGHT}) for n in ("A", "B", "C"))
             hub.scn.select(did, [a, b, c])
             assert hub.devices[did]["scn"]["slots"] == {a: 1, b: 2}
             assert "geen vrij slot" in hub.last[did][f"scene:{c}"]
@@ -379,7 +386,7 @@ def test_scn_survives_a_restart_and_an_old_file_without_it_loads(tmp_path, monke
     async def go():
         r, hub, esp, did, clock = await env(tmp_path, monkeypatch)
         try:
-            a, b = (hub.scn.add({"name": n, "def": NIGHT}) for n in ("A", "B"))
+            a, b = (add_scene(hub, {"name": n, "def": NIGHT}) for n in ("A", "B"))
             src = switch(r)[1]
             bid = wire(hub, did, b, src)
             hub.close()
@@ -412,7 +419,7 @@ def test_scene_inputs_from_before_0_45_become_a_scene_block_with_the_same_behavi
     async def go():
         r, hub, esp, did, clock = await env(tmp_path, monkeypatch)
         try:
-            a, b, c = (hub.scn.add({"name": n, "def": NIGHT}) for n in ("Nachtlicht", "Wekker", "Zonder bron"))
+            a, b, c = (add_scene(hub, {"name": n, "def": NIGHT}) for n in ("Nachtlicht", "Wekker", "Zonder bron"))
             hub.scn.select(did, [a, b, c])
             tm = r.model.save_timer(None, "Wekker", {"mon": [{"from": "07:00", "to": "08:00"}]})
             src = switch(r)[1]
@@ -422,7 +429,10 @@ def test_scene_inputs_from_before_0_45_become_a_scene_block_with_the_same_behavi
             hub.close()
             h2 = EspDevHub(tmp_path, r.engine, port=0, poll=0.05)
             assert h2.devices[did]["inputs"] == {"brightness": src}, "de scène-ingangen zijn weg, een gewone ingang blijft"
-            (bid, blk), = h2.scn.rules.items.items()
+            (bid, blk), = [(k, v) for k, v in h2.scn.rules.items.items() if v["device"] == did]
+            loose = [v for v in h2.scn.rules.items.values() if v["name"] == "Losse scènes"]
+            assert len(loose) == 1 and h2.scn.lib.items[c]["owner"] in [k for k, v in h2.scn.rules.items.items() if v is loose[0]], "een scène die geen blok gebruikt, blijft bewaard in Losse scènes"
+            assert h2.scn.lib.items[a]["owner"] == bid and h2.scn.lib.items[b]["owner"] == bid, "de scènes van het blok zijn van het blok"
             assert blk["device"] == did and blk["name"] == f"Scènes {h2.devices[did]['name']}"
             assert [(i["name"], i["kind"], i["ref"]) for i in blk["inputs"]] == [("Nachtlicht", "bool", src), ("Wekker", "bool", f"t:{tm}")]
             assert blk["rules"] == [{"scene": a, "when": [{"op": "on", "in": "i1"}]}, {"scene": b, "when": [{"op": "on", "in": "i2"}]}], "een scène zonder bron krijgt geen regel"
@@ -430,7 +440,7 @@ def test_scene_inputs_from_before_0_45_become_a_scene_block_with_the_same_behavi
             assert r.model.schema["blocks"][f"q:{bid}"] == {"page": "p1", "x": 400, "y": 40}, "het blok staat naast het apparaat"
             h2.close()
             h3 = EspDevHub(tmp_path, r.engine, port=0, poll=0.05)
-            assert list(h3.scn.rules.items) == [bid], "opnieuw laden maakt er niet nog een"
+            assert sorted(h3.scn.rules.items) == sorted(h2.scn.rules.items), "opnieuw laden maakt er niet nog een"
         finally:
             await shutdown(hub, esp)
     asyncio.run(go())
@@ -442,7 +452,7 @@ def test_the_scene_block_shows_on_the_schema_and_its_inputs_are_checked(tmp_path
     async def go():
         r, hub, esp, did, clock = await env(tmp_path, monkeypatch)
         try:
-            a, b = hub.scn.add({"name": "Nachtlicht", "def": NIGHT}), hub.scn.add({"name": "Wekker", "def": WAKE})
+            a, b = add_scene(hub, {"name": "Nachtlicht", "def": NIGHT}), add_scene(hub, {"name": "Wekker", "def": WAKE})
             assert not [p for p in block(r, f"e:{did}")["ports"] if p["name"].startswith("scene:")], "het apparaatblok heeft geen scène-rijen meer"
             bid = hub.scn.add_block({"name": "Kidswekker scènes", "device": did, "inputs": [{"name": "Nacht", "kind": "bool"}, {"name": "Wekker", "kind": "time"}]})
             blk = block(r, f"q:{bid}")
@@ -485,7 +495,7 @@ def test_rules_are_validated(tmp_path, monkeypatch):
     async def go():
         r, hub, esp, did, clock = await env(tmp_path, monkeypatch)
         try:
-            a = hub.scn.add({"name": "Nachtlicht", "def": NIGHT})
+            a = add_scene(hub, {"name": "Nachtlicht", "def": NIGHT})
             bid = hub.scn.add_block({"device": did, "inputs": [{"name": "Knop", "kind": "bool"}, {"name": "Van", "kind": "time"}, {"name": "Tot", "kind": "time"}]})
             ok = {"scene": a, "when": [{"op": "on", "in": "i1"}, {"op": "between", "from": "i2", "to": "i3"}]}
             hub.scn.update_block(bid, {"rules": [ok]})
@@ -533,7 +543,7 @@ def test_sync_fills_one_slot_per_cycle_and_only_when_it_differs(tmp_path, monkey
     async def go():
         r, hub, esp, did, clock = await env(tmp_path, monkeypatch)
         try:
-            ids = [hub.scn.add({"name": f"S{i}", "def": {"kind": "static", "color": [10 * i + 10, 0, 0]}}) for i in range(3)]
+            ids = [add_scene(hub, {"name": f"S{i}", "def": {"kind": "static", "color": [10 * i + 10, 0, 0]}}) for i in range(3)]
             hub.scn.select(did, ids)
             assert esp.writes == [], "kiezen schrijft nog niets: dat doet de sync"
             for n in (1, 2, 3):
@@ -568,7 +578,7 @@ def test_sync_does_not_loop_on_a_device_that_does_not_accept_the_hash(tmp_path, 
     async def go():
         r, hub, esp, did, clock = await env(tmp_path, monkeypatch)
         try:
-            a = hub.scn.add({"name": "A", "def": NIGHT})
+            a = add_scene(hub, {"name": "A", "def": NIGHT})
             hub.scn.select(did, [a])
             esp.wrong_hash = True
             await cycle(hub, did, 6)
@@ -593,7 +603,7 @@ def test_sync_writes_at_most_six_times_an_hour(tmp_path, monkeypatch):
     async def go():
         r, hub, esp, did, clock = await env(tmp_path, monkeypatch)
         try:
-            ids = [hub.scn.add({"name": f"S{i}", "def": {"kind": "static", "color": [i + 1, 0, 0]}}) for i in range(8)]
+            ids = [add_scene(hub, {"name": f"S{i}", "def": {"kind": "static", "color": [i + 1, 0, 0]}}) for i in range(8)]
             hub.scn.select(did, ids)
             esp.wrong_hash = True  # blijft afwijken: elke ronde probeert het volgende slot
             await cycle(hub, did, 12)
@@ -610,7 +620,7 @@ def test_sync_clears_slots_that_no_selected_scene_owns(tmp_path, monkeypatch):
     async def go():
         r, hub, esp, did, clock = await env(tmp_path, monkeypatch)
         try:
-            a, b = hub.scn.add({"name": "A", "def": NIGHT}), hub.scn.add({"name": "B", "def": RAINBOW})
+            a, b = add_scene(hub, {"name": "A", "def": NIGHT}), add_scene(hub, {"name": "B", "def": RAINBOW})
             hub.scn.select(did, [a, b])
             await fill(hub, did, esp)
             hub.scn.select(did, [b])
@@ -634,7 +644,7 @@ def test_sync_refuses_an_unknown_format_and_a_too_large_scene(tmp_path, monkeypa
     async def go():
         r, hub, esp, did, clock = await env(tmp_path, monkeypatch, esp=FakeEsp(hid="rgb-000001", type="rgb").point("x", "X", "int", 1).scenes(formats=("ledscene/2",)))
         try:
-            a = hub.scn.add({"name": "A", "def": NIGHT})
+            a = add_scene(hub, {"name": "A", "def": NIGHT})
             hub.scn.select(did, [a])
             await cycle(hub, did, 3)
             assert calls(esp) == [] and "ledscene/1 niet" in hub.last[did]["scenes"] and "ledscene/2" in hub.last[did]["scenes"], "geen bewerking, een melding"
@@ -646,7 +656,7 @@ def test_sync_refuses_an_unknown_format_and_a_too_large_scene(tmp_path, monkeypa
         (tmp_path / "b").mkdir()
         r, hub, esp, did, clock = await env(tmp_path / "b", monkeypatch, esp=kidswekker(slots=2, max_bytes=100))
         try:
-            big, small = hub.scn.add({"name": "Groot", "def": WAKE}), hub.scn.add({"name": "Klein", "def": NIGHT})
+            big, small = add_scene(hub, {"name": "Groot", "def": WAKE}), add_scene(hub, {"name": "Klein", "def": NIGHT})
             hub.scn.select(did, [big, small])
             await cycle(hub, did, 4)
             assert sorted(esp.slots) == [2] and len(hub.scn.lib.bytes[big]) > 100, "de grote past niet: niet eens geprobeerd; de kleine wel"
@@ -662,7 +672,7 @@ def test_the_poll_loop_syncs_by_itself(tmp_path, monkeypatch):
     async def go():
         r, hub, esp, did, clock = await env(tmp_path, monkeypatch, manual=False)
         try:
-            a, b = hub.scn.add({"name": "A", "def": NIGHT}), hub.scn.add({"name": "B", "def": WAKE})
+            a, b = add_scene(hub, {"name": "A", "def": NIGHT}), add_scene(hub, {"name": "B", "def": WAKE})
             hub.scn.select(did, [a, b])
             await eventually(lambda: sorted(esp.slots) == [1, 2])
             assert esp.slots[1] == hub.scn.lib.bytes[a] and esp.slots[2] == hub.scn.lib.bytes[b]
@@ -678,7 +688,7 @@ def test_the_poll_loop_syncs_by_itself(tmp_path, monkeypatch):
 
 async def wired(tmp_path, monkeypatch, release="stop", **kw):
     r, hub, esp, did, clock = await env(tmp_path, monkeypatch, **kw)
-    sid = hub.scn.add({"name": "Nachtlicht", "def": NIGHT, "release": release})
+    sid = add_scene(hub, {"name": "Nachtlicht", "def": NIGHT, "release": release})
     hub.scn.select(did, [sid])
     setter, src = switch(r)
     wire(hub, did, sid, src)
@@ -720,7 +730,7 @@ def test_after_unknown_the_next_value_is_a_first_value_again(tmp_path, monkeypat
     async def go():
         r, hub, esp, did, clock = await env(tmp_path, monkeypatch)
         try:
-            sid = hub.scn.add({"name": "Nachtlicht", "def": NIGHT})
+            sid = add_scene(hub, {"name": "Nachtlicht", "def": NIGHT})
             hub.scn.select(did, [sid])
             n = r.model.add_module("number", "Waarde", 0)
             above = r.model.add_module("above", "Hoog", 0.5)
@@ -1000,7 +1010,7 @@ def test_manual_play_and_stop(tmp_path, monkeypatch):
     async def go():
         r, hub, esp, did, clock = await env(tmp_path, monkeypatch)
         try:
-            a = hub.scn.add({"name": "A", "def": NIGHT})
+            a = add_scene(hub, {"name": "A", "def": NIGHT})
             hub.scn.select(did, [a])
             await fill(hub, did, esp)
             assert (await hub.scn.play(did, {"id": a}))["ok"] and esp.run["slot"] == 1
@@ -1032,7 +1042,7 @@ def test_the_device_errors_are_translated(tmp_path, monkeypatch):
     async def go():
         r, hub, esp, did, clock = await env(tmp_path, monkeypatch)
         try:
-            a = hub.scn.add({"name": "A", "def": NIGHT})
+            a = add_scene(hub, {"name": "A", "def": NIGHT})
             hub.scn.select(did, [a])
             dev = hub.devices[did]
             for path, body, word in (("/huisdev/scene/store", {"slot": 9, "data": ""}, "slot bestaat niet"), ("/huisdev/scene/store", {"slot": 1, "data": "@@@"}, "geen geldige base64"),
@@ -1114,7 +1124,7 @@ def test_needs_write_has_a_low_water_mark_and_ignores_expired_lines():
 async def alarm(tmp_path, monkeypatch, days=None, **kw):
     r, hub, esp, did, clock = await env(tmp_path, monkeypatch, **kw)
     tm = r.model.save_timer(None, "Schooldagen", days or {d: [{"from": "07:00", "to": "08:00"}] for d in ("mon", "tue", "wed", "thu", "fri")})
-    sid = hub.scn.add({"name": "Wekker", "def": WAKE, "release": "finish"})
+    sid = add_scene(hub, {"name": "Wekker", "def": WAKE, "release": "finish"})
     hub.scn.select(did, [sid])
     wire(hub, did, sid, f"t:{tm}")
     return r, hub, esp, did, clock, sid, tm
@@ -1173,7 +1183,7 @@ def test_the_schedule_of_all_scenes_goes_in_one_sorted_list(tmp_path, monkeypatc
         r, hub, esp, did, clock, sid, tm = await alarm(tmp_path, monkeypatch)
         try:
             tm2 = r.model.save_timer(None, "Avond", {d: [{"from": "20:00", "to": "20:30"}] for d in ("mon", "tue", "wed", "thu", "fri", "sat", "sun")})
-            night = hub.scn.add({"name": "Slaaplicht", "def": NIGHT})
+            night = add_scene(hub, {"name": "Slaaplicht", "def": NIGHT})
             wire(hub, did, night, f"t:{tm2}")
             await cycle(hub, did, 4)
             sent = calls(esp, "schedule")[-1][1]["entries"]
@@ -1292,7 +1302,7 @@ def test_deleting_a_scene_cleans_up_everywhere_and_the_slot_is_cleared(tmp_path,
     async def go():
         r, hub, esp, did, clock, sid, tm = await alarm(tmp_path, monkeypatch)
         try:
-            other = hub.scn.add({"name": "Rest", "def": NIGHT})
+            other = add_scene(hub, {"name": "Rest", "def": NIGHT})
             wire(hub, did, other, switch(r)[1])
             await cycle(hub, did, 4)
             key = f"scene:{sid}"
@@ -1310,7 +1320,7 @@ def test_deleting_a_scene_cleans_up_everywhere_and_the_slot_is_cleared(tmp_path,
             assert sorted(esp.slots) == [2] and calls(esp, "store")[-1] == ("store", {"slot": 1, "data": ""}), "de sync wist het slot"
             await cycle(hub, did)
             assert esp.sched == [], "en de regels van die scène"
-            assert hub.scn.add({"name": "Nieuw", "def": NIGHT}) not in (sid, other), "het id komt niet terug"
+            assert add_scene(hub, {"name": "Nieuw", "def": NIGHT}) not in (sid, other), "het id komt niet terug"
             assert [x["scene"] for x in hub.scn.rules.items[hub.scn.rules.device_owner()[did]]["rules"]] == [other], "de regels van de gewiste scène zijn weg, de rest blijft"
         finally:
             await shutdown(hub, esp)
@@ -1413,7 +1423,7 @@ def test_a_seek_from_the_library_or_a_slot(tmp_path, monkeypatch):
     async def go():
         r, hub, esp, did, clock = await seeker(tmp_path, monkeypatch)
         try:
-            a = hub.scn.add({"name": "Zon", "def": SUN})
+            a = add_scene(hub, {"name": "Zon", "def": SUN})
             hub.scn.select(did, [a])
             await fill(hub, did, esp)
             await hub.scn.seek(did, {"id": a, "t_ms": 1000})
@@ -1556,7 +1566,7 @@ def test_seeks_do_not_touch_sync_schedule_slots_or_the_hourly_limits(tmp_path, m
             assert esp.seeking and hub.scn.rt[did]["run"]["seek"] == esp.seeking["t"]
             # en het plafond van 6 schrijfacties per uur is nog helemaal vrij voor wie het nodig heeft
             for n in range(2, 7):
-                other = hub.scn.add({"name": f"Extra {n}", "def": {"kind": "static", "color": [n, 2, 3]}})
+                other = add_scene(hub, {"name": f"Extra {n}", "def": {"kind": "static", "color": [n, 2, 3]}})
                 hub.scn.select(did, hub.devices[did]["scn"]["sel"] + [other])
                 await cycle(hub, did)
             assert len([w for w in esp.writes if w[0] == "store"]) == 6 == len(rt["stores"]), "de sync schreef zijn zes slots: het plafond telde alleen die, niet de seeks"
@@ -1681,7 +1691,7 @@ def test_seek_stop_only_stops_a_held_picture(tmp_path, monkeypatch):
     async def go():
         r, hub, esp, did, clock = await seeker(tmp_path, monkeypatch)
         try:
-            a = hub.scn.add({"name": "Zon", "def": SUN})
+            a = add_scene(hub, {"name": "Zon", "def": SUN})
             hub.scn.select(did, [a])
             await fill(hub, did, esp)
             await hub.scn.play(did, {"id": a})  # een gewone scène speelt
@@ -1742,7 +1752,8 @@ def test_web_api_frame_and_seek(tmp_path, monkeypatch):
         r, hub, esp, did, clock = await seeker(tmp_path, monkeypatch)
         c = await Env(tmp_path, hub, r).client()
         try:
-            sid = (await (await c.post("/api/scenes", json={"name": "Zon", "def": {"kind": "wake", "sun_min": 2, "wake_min": 1}})).json())["id"]
+            bid = (await (await c.post("/api/scenerules", json={"name": "Zon blok"})).json())["id"]
+            sid = (await (await c.post("/api/scenes", json={"block": bid, "name": "Zon", "def": {"kind": "wake", "sun_min": 2, "wake_min": 1}})).json())["id"]
             res = await c.post("/api/scenes/frame", json={"def": {"kind": "wake", "sun_min": 2, "wake_min": 1, "brightness": 50}, "t_ms": 60_000, "n": 5})
             body = await res.json()
             assert res.status == 200 and body["t_ms"] == 60_000 and body["window_ms"] == body["total_ms"] == 185_000 and body["bounded"] is True and len(body["frame"]) == 5
@@ -1867,12 +1878,18 @@ def test_web_api(tmp_path, monkeypatch):
         try:
             assert await (await c.get("/api/scenes")).json() == []
             res = await c.post("/api/scenes", json={"name": "Nachtlicht", "def": {"kind": "static"}})
+            assert res.status == 400 and "blok" in (await res.json())["error"], "een scène hoort bij een blok"
+            res = await c.post("/api/scenerules", json={"name": "Kidswekker", "device": did, "inputs": [{"name": "Nacht", "kind": "bool"}, {"name": "Wekker", "kind": "time"}]})
+            assert res.status == 200 and (await res.json()) == {"ok": True, "id": "q1"}
+            res = await c.post("/api/scenes", json={"block": "q1", "name": "Nachtlicht", "def": {"kind": "static"}})
             assert res.status == 200 and (await res.json()) == {"ok": True, "id": "s1"}
-            res = await c.post("/api/scenes", json={"name": "Wekker", "def": {"kind": "wake", "sun_min": 2}, "release": "finish"})
+            res = await c.post("/api/scenes", json={"block": "q1", "name": "Wekker", "def": {"kind": "wake", "sun_min": 2}, "release": "finish"})
             assert (await res.json())["id"] == "s2"
+            res = await c.post("/api/scenes", json={"block": "q1", "name": "Lamp", "def": {"kind": "lamp", "color": "#ff0000"}})
+            assert res.status == 400 and "lampblok" in (await res.json())["error"], "een ledstripblok heeft geen lampscènes"
             lst = await (await c.get("/api/scenes")).json()
             assert [(x["id"], x["name"], x["release"], x["bounded"]) for x in lst] == [("s1", "Nachtlicht", "stop", False), ("s2", "Wekker", "finish", True)] and lst[0]["hash"] == hub.scn.lib.hashes["s1"]
-            bad = await c.post("/api/scenes", json={"name": "Stuk", "def": {"kind": "static", "color": "rood"}})
+            bad = await c.post("/api/scenes", json={"block": "q1", "name": "Stuk", "def": {"kind": "static", "color": "rood"}})
             assert bad.status == 400 and "#rrggbb" in (await bad.json())["error"]
             assert (await c.put("/api/scenes/s1", json={"name": "Nachtlamp"})).status == 200
             assert (await c.put("/api/scenes/s9", json={"name": "x"})).status == 400
@@ -1881,10 +1898,7 @@ def test_web_api(tmp_path, monkeypatch):
             assert pr.status == 200 and body["n"] == 4 and body["frames"][0][0] == [0, 255, 0]
             assert (await c.post("/api/scenes/preview", json={"def": {"kind": "nope"}})).status == 400
             assert (await c.post("/api/scenes/preview", json={"def": NIGHT, "n": 0})).status == 400
-            # een blok Scènes op het apparaat
-            assert await (await c.get("/api/scenerules")).json() == []
-            res = await c.post("/api/scenerules", json={"name": "Kidswekker", "device": did, "inputs": [{"name": "Nacht", "kind": "bool"}, {"name": "Wekker", "kind": "time"}]})
-            assert res.status == 200 and (await res.json()) == {"ok": True, "id": "q1"}
+            # het blok Scènes van het apparaat
             res = await c.put("/api/scenerules/q1", json={"rules": [{"scene": "s1", "when": [{"op": "on", "in": "i1"}]}, {"scene": "s2", "when": [{"op": "wake", "in": "i2", "before": 15}]}]})
             assert res.status == 200 and hub.devices[did]["scn"]["slots"] == {"s1": 1, "s2": 2}
             bad = await c.put("/api/scenerules/q1", json={"rules": [{"scene": "s7", "when": [{"op": "on", "in": "i1"}]}]})

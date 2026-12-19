@@ -190,7 +190,8 @@ class Library:
                 continue
             top = max(top, int(sid[1:]) + 1)
             name = v["name"].strip()[:MAX_NAME] if isinstance(v.get("name"), str) and v["name"].strip() else sid
-            self.items[sid] = {"name": name, "def": v["def"], "release": v["release"] if v.get("release") in RELEASES else "stop"}
+            self.items[sid] = {"name": name, "def": v["def"], "release": v["release"] if v.get("release") in RELEASES else "stop",
+                               "owner": v["owner"] if isinstance(v.get("owner"), str) and sr.BID_RE.match(v["owner"]) else ""}  # "": van voor 0.69, scenehub.py wijst een blok toe
             try:
                 self._index(sid)
             except ModelError as e:  # een definitie die niet meer compileert (een oudere versie): de scène blijft, maar speelt niet
@@ -200,11 +201,26 @@ class Library:
 
     def _index(self, sid: str) -> None:
         data = self.compile(self.items[sid]["def"])
+        if data is None:  # een lampscène: een kleur, geen bytes voor een ledstrip
+            self.bytes.pop(sid, None)
+            self.hashes.pop(sid, None)
+            return
         self.bytes[sid] = data
         self.hashes[sid] = sc.hash_hex(data)
 
     @staticmethod
-    def compile(defn) -> bytes:
+    def is_lamp(defn) -> bool:
+        return isinstance(defn, dict) and defn.get("kind") == "lamp"
+
+    @staticmethod
+    def compile(defn) -> bytes | None:
+        """De bytes van een ledstripscène; None voor een lampscène (`{"kind": "lamp", "color": "#rrggbb"}`: een kleur voor Tuya-lampen, niets voor een ledstrip)."""
+        if Library.is_lamp(defn):
+            extra = sorted(set(defn) - {"kind", "color"})
+            if extra:
+                raise ModelError(f"scène: onbekend veld {', '.join(extra)}")
+            colours.clean_colour(defn.get("color"), "scène: kleur")
+            return None
         try:
             data = sc.compile_def(defn)
         except sc.SceneError as e:
@@ -222,7 +238,7 @@ class Library:
     def _clean(b, old: dict | None) -> dict:
         if not isinstance(b, dict):
             raise ModelError("scène: object verwacht")
-        out = dict(old) if old else {"name": "", "def": None, "release": "stop"}
+        out = dict(old) if old else {"name": "", "def": None, "release": "stop", "owner": ""}
         if "name" in b or not old:
             name = b.get("name")
             if not isinstance(name, str) or not name.strip():
@@ -239,15 +255,16 @@ class Library:
             out["release"] = b["release"]
         return out
 
-    def add(self, b) -> str:
+    def add(self, b, owner: str = "") -> str:
         if len(self.items) >= MAX_SCENES:
             raise ModelError(f"maximaal {MAX_SCENES} scènes")
         item = self._clean(b, None)
-        data = self.compile(item["def"])
+        item["owner"] = owner
+        self.compile(item["def"])  # weigert een definitie die niet klopt
         sid = f"s{self.next}"
         self.next += 1
         self.items[sid] = item
-        self.bytes[sid], self.hashes[sid] = data, sc.hash_hex(data)
+        self._index(sid)
         self.save()
         return sid
 
@@ -255,9 +272,9 @@ class Library:
         if sid not in self.items:
             raise ModelError("onbekende scène")
         item = self._clean(b, self.items[sid])
-        data = self.compile(item["def"])
+        self.compile(item["def"])
         self.items[sid] = item
-        self.bytes[sid], self.hashes[sid] = data, sc.hash_hex(data)
+        self._index(sid)
         self.save()
 
     def remove(self, sid: str) -> bool:
@@ -280,7 +297,7 @@ class Library:
             if data:
                 s = sc.parse(data)
                 bounded, total, window = sc.is_bounded(s), sc.total_ms(s), sc.window_ms(s)
-            out.append({"id": sid, "name": it["name"], "def": it["def"], "release": it["release"], "hash": self.hashes.get(sid), "bytes": len(data) if data else None,
+            out.append({"id": sid, "name": it["name"], "owner": it["owner"], "lamp": self.is_lamp(it["def"]), "def": it["def"], "release": it["release"], "hash": self.hashes.get(sid), "bytes": len(data) if data else None,
                         "bounded": bounded, "total_ms": total, "window_ms": window})
         return out
 
@@ -332,14 +349,17 @@ class SceneHub:
         scène die niet meer bestaat of een apparaat dat weg is, valt weg."""
         dirty = self._migrate()
         self._migrate_colours()
+        self._migrate_rule_colours()
+        self._migrate_ownership()
         for dev in self.hub.devices.values():
             for sid in [s for s in dev["scn"]["sel"] if s not in self.lib.items]:
                 self._unselect(dev, sid)
                 dirty = True
         changed = False
         for bid, b in self.rules.items.items():
-            for sid in {r["scene"] for r in b["rules"] if r["scene"] is not None and r["scene"] not in self.lib.items}:
-                changed = sr.drop_scene(b, sid) or changed
+            keep = [r for r in b["rules"] if r["scene"] in self.lib.items]
+            if len(keep) != len(b["rules"]):
+                b["rules"], changed = keep, True
             if b["device"] and (b["device"] not in self.hub.devices or self.hub.devices[b["device"]]["driver"] != "huisdev"):
                 b["device"], changed = "", True
         if changed:
@@ -350,9 +370,17 @@ class SceneHub:
         if dirty:
             self.hub._save()
 
+    def _lamp_scene(self, bid: str, colour: str, name: str | None = None) -> str:
+        """De lampscène van dit blok met deze kleur: die er al is, of een nieuwe."""
+        for sid in self.owned(bid):
+            d = self.lib.items[sid]["def"]
+            if self.lib.is_lamp(d) and d["color"] == colour:
+                return sid
+        return self.lib.add({"name": name or f"Kleur {colour}", "def": {"kind": "lamp", "color": colour}}, bid)
+
     def _migrate_colours(self) -> None:
-        """De kleurblokken van 0.67 (`u:<id>`, een kleur en lampen) zijn sinds 0.68 een blok Scènes zonder ledstrip: dezelfde lampen, dezelfde kleur en dezelfde plek op de
-        pagina. Zijn er al te veel blokken Scènes, dan blijft de rest in het model staan tot er plek is: er gaat niets verloren."""
+        """De kleurblokken van 0.67 (`u:<id>`, een kleur en lampen) zijn een blok Scènes van het type lamp met een scène "Kleur": dezelfde lampen, dezelfde kleur en dezelfde plek
+        op de pagina. Zijn er al te veel blokken Scènes, dan blijft de rest in het model staan tot er plek is: er gaat niets verloren."""
         m = getattr(self.hub.engine, "model", None)
         if m is None or not m.legacy_colours:
             return
@@ -363,7 +391,8 @@ class SceneHub:
                 continue
             bid = f"q{self.rules.next}"
             self.rules.next += 1
-            self.rules.items[bid] = {"name": c["name"][:sr.MAX_NAME], "device": "", "inputs": [], "inext": 1, "rules": [], "lamps": c["targets"], "colour": c["color"]}
+            self.rules.items[bid] = {"name": c["name"][:sr.MAX_NAME], "type": "lamp", "device": "", "inputs": [], "inext": 1, "rules": [], "lamps": c["targets"]}
+            self._lamp_scene(bid, c["color"], "Kleur")
             pos = placed.pop(f"u:{cid}", None)
             if pos:
                 placed[f"q:{bid}"] = pos
@@ -371,6 +400,75 @@ class SceneHub:
         self.rules.save()
         m.legacy_colours = left
         m.set_schema({**m.schema, "blocks": placed})
+
+    def _migrate_rule_colours(self) -> None:
+        """0.68 had een regel met een kleur zonder scène en een losse kleur per blok. Nu is een kleur een lampscène van het blok: elke kleur in een regel van een lampblok wordt een
+        scène (een per kleur), de losse kleur een scène "Kleur" als het blok anders geen scènes heeft. In een ledstripblok vallen kleuren (en regels met alleen een kleur) weg."""
+        changed = False
+        for bid, b in self.rules.items.items():
+            legacy = self.rules.legacy_colour.get(bid)
+            keep = []
+            for r in b["rules"]:
+                colour = r.pop("colour", None)
+                if colour is not None:
+                    changed = True
+                if b["type"] == "lamp" and colour:
+                    try:
+                        r["scene"] = self._lamp_scene(bid, colour)
+                    except ModelError as e:
+                        log.warning("%s: een regel met kleur %s valt weg: %s", b["name"], colour, e)
+                        continue
+                if r["scene"] is not None:
+                    keep.append(r)
+            b["rules"] = keep
+            if b["type"] == "lamp" and legacy and legacy != sr.DEFAULT_COLOUR and not self.owned(bid):
+                try:
+                    self._lamp_scene(bid, legacy, "Kleur")
+                except ModelError as e:
+                    log.warning("%s: de kleur %s kon geen scène worden: %s", b["name"], legacy, e)
+        if changed or self.rules.legacy_colour:
+            self.rules.legacy_colour.clear()
+            self.rules.save()
+
+    def _migrate_ownership(self) -> None:
+        """Voor 0.69 was er een gedeelde bibliotheek. Nu is elke scène van een blok: een scène die een blok gebruikt wordt van dat blok (gebruiken er twee dezelfde, dan krijgt elk
+        een eigen kopie: scènes worden niet gedeeld), de rest gaat naar een blok "Losse scènes" zodat er niets verdwijnt."""
+        loose = [sid for sid, it in self.lib.items.items() if it["owner"] == ""]
+        if not loose:
+            return
+        left = []
+        for sid in loose:
+            it = self.lib.items[sid]
+            users = [bid for bid, b in self.rules.items.items() if any(r["scene"] == sid for r in b["rules"])]
+            if not users:
+                left.append(sid)
+                continue
+            it["owner"] = users[0]
+            for bid in users[1:]:
+                try:
+                    copy = self.lib.add({"name": it["name"], "def": it["def"], "release": it["release"]}, bid)
+                except ModelError as e:
+                    log.warning("scène %s kon niet gekopieerd worden voor %s: %s", it["name"], bid, e)
+                    self.rules.items[bid]["rules"] = [r for r in self.rules.items[bid]["rules"] if r["scene"] != sid]
+                    continue
+                for r in self.rules.items[bid]["rules"]:
+                    if r["scene"] == sid:
+                        r["scene"] = copy
+        if left:
+            target = next((bid for bid, b in self.rules.items.items() if b["name"] == "Losse scènes" and b["type"] == "strip"), None)
+            if target is None and len(self.rules.items) < sr.MAX_BLOCKS:
+                target = f"q{self.rules.next}"
+                self.rules.next += 1
+                self.rules.items[target] = {"name": "Losse scènes", "type": "strip", "device": "", "inputs": [], "inext": 1, "rules": [], "lamps": []}
+            if target is None:  # geen plek voor een blok: bij het eerste ledstripblok
+                target = next((bid for bid, b in self.rules.items.items() if b["type"] == "strip"), None)
+            for sid in left:
+                if target:
+                    self.lib.items[sid]["owner"] = target
+            if target:
+                log.info("%d scènes zonder blok staan nu in %s", len(left), self.rules.items[target]["name"])
+        self.lib.save()
+        self.rules.save()
 
     def _migrate(self) -> bool:
         """Voor 0.45 had elke scène een ingang `scene:<id>` op het apparaatblok. Die worden een blok Scènes met per ingang een 0/1-ingang en een regel `ingang = 1`:
@@ -390,7 +488,7 @@ class SceneHub:
             if ins and did not in owners and len(self.rules.items) < sr.MAX_BLOCKS:
                 bid = f"q{self.rules.next}"
                 self.rules.next += 1
-                self.rules.items[bid] = {"name": f"Scènes {dev['name']}"[:sr.MAX_NAME], "device": did, "inputs": ins, "inext": len(ins) + 1, "rules": rules}
+                self.rules.items[bid] = {"name": f"Scènes {dev['name']}"[:sr.MAX_NAME], "type": "strip", "device": did, "inputs": ins, "inext": len(ins) + 1, "rules": rules, "lamps": []}
                 owners[did] = bid
                 self.rules.save()
                 self._place_near(f"e:{did}", f"q:{bid}")
@@ -455,13 +553,37 @@ class SceneHub:
             raise ModelError("geef def (een definitie) of id (een scène)")
         return frame_at(b["def"], b.get("t_ms"), b.get("n", 24))
 
+    def owned(self, bid: str) -> list[str]:
+        """De scènes van een blok."""
+        return [sid for sid, it in self.lib.items.items() if it["owner"] == bid]
+
+    def _check_kind(self, bid: str, defn) -> None:
+        """Een lampblok heeft lampscènes (een kleur), een ledstripblok ledstripscènes: een scène wisselt niet van soort."""
+        lamp = self.rules.items[bid]["type"] == "lamp"
+        if lamp != self.lib.is_lamp(defn):
+            raise ModelError("een lampblok heeft scènes met een kleur, een ledstripblok scènes voor een ledstrip")
+
     def add(self, b) -> str:
-        sid = self.lib.add(b)
+        """Een scène is van een blok: `{"block": "q1", name, def}`. Er is geen gedeelde bibliotheek: ze wordt niet door een ander blok gebruikt of gekopieerd."""
+        b = b if isinstance(b, dict) else {}
+        bid = b.get("block")
+        if not isinstance(bid, str) or bid not in self.rules.items:
+            raise ModelError("kies het blok Scènes waar de scène bij hoort")
+        self._check_kind(bid, b.get("def"))
+        sid = self.lib.add(b, bid)
         self.hub._poke()
         return sid
 
     def update(self, sid: str, b) -> None:
+        if sid not in self.lib.items:
+            raise ModelError("onbekende scène")
+        bid = self.lib.items[sid]["owner"]
+        if isinstance(b, dict) and "def" in b and bid in self.rules.items:
+            self._check_kind(bid, b["def"])
         self.lib.update(sid, b)
+        if bid in self.rules.items and self.lib.is_lamp(self.lib.items[sid]["def"]):
+            self.cmem.pop(bid, None)  # een andere kleur in een scène zet nooit zelf een lamp: de eerstvolgende stand wordt alleen onthouden
+            self.cwait.pop(bid, None)
         self.hub._poke()
         for did in self.hub.devices:
             self.hub._kick(did)  # de sync ziet het verschil bij de eerstvolgende poll
@@ -472,8 +594,10 @@ class SceneHub:
             return False
         hub = self.hub
         touched = []
-        for bid, b in self.rules.items.items():  # de regels met deze scène vallen weg (een regel met ook een kleur houdt de kleur)
-            if sr.drop_scene(b, sid):
+        for bid, b in self.rules.items.items():  # de regels met deze scène vallen weg
+            keep = [r for r in b["rules"] if r["scene"] != sid]
+            if len(keep) != len(b["rules"]):
+                b["rules"] = keep
                 touched.append(b["device"])
         if touched:
             self.rules.save()
@@ -630,13 +754,25 @@ class SceneHub:
     def _check_block(self, bid: str | None, b) -> dict:
         devices = {d for d, v in self.hub.devices.items() if v["driver"] == "huisdev"}
         old = self.rules.items.get(bid) if bid else None
-        out = sr.clean_block(b, old, self.lib.items, self.check_ref, devices, self.rules.device_owner(), bid)
+        mine = set(self.owned(bid)) if bid else set()
+        loose = {sid for sid, it in self.lib.items.items() if it["owner"] == ""}  # van voor 0.69 en nog niet omgezet: het eerste blok dat ze gebruikt, krijgt ze
+        out = sr.clean_block(b, old, mine | loose, self.check_ref, devices, self.rules.device_owner(), bid)
+        if old and out["type"] != old["type"] and self.owned(bid):
+            raise ModelError("het type van een blok kan niet veranderen zolang het scènes heeft: verwijder eerst de scènes")
         used = sr.used_scenes(out)
         if len(used) > MAX_SEL:
             raise ModelError(f"maximaal {MAX_SEL} verschillende scènes per blok")
         return out
 
+    def _claim(self, bid: str) -> None:
+        for sid in sr.used_scenes(self.rules.items[bid]):
+            if self.lib.items[sid]["owner"] == "":
+                self.lib.items[sid]["owner"] = bid
+                self.lib.save()
+
     def _block_changed(self, bid: str, old_device: str | None = None) -> None:
+        if bid in self.rules.items:
+            self._claim(bid)
         self.rules.save()
         self.rmem.pop(bid, None)  # de regels zijn anders: de eerstvolgende stand wordt weer alleen onthouden
         self.cmem.pop(bid, None)  # ook voor de kleur: een andere regel of lamp zet nooit zelf iets
@@ -676,6 +812,8 @@ class SceneHub:
         if bid not in self.rules.items:
             return False
         dev = self.rules.items.pop(bid)["device"]
+        for sid in self.owned(bid):  # de scènes zijn van het blok en gaan met het blok mee
+            self.delete(sid)
         self._block_changed(bid, dev)
         return True
 
@@ -726,7 +864,7 @@ class SceneHub:
         for bid, b in self.rules.items.items():
             did = b["device"]
             dev = self.hub.devices.get(did) if did else None
-            strip, lamps = bool(dev and dev["scn"]["cap"]), bool(b.get("lamps"))
+            strip, lamps = b["type"] == "strip" and bool(dev and dev["scn"]["cap"]), b["type"] == "lamp" and bool(b["lamps"])
             if not strip and not lamps:
                 self.rmem.pop(bid, None)  # slapend: geen apparaat met scènes (meer) en geen lampen
                 self.cmem.pop(bid, None)
@@ -740,7 +878,7 @@ class SceneHub:
                 self.cmem.pop(bid, None)
                 continue
             if lamps:
-                self._tick_colour(bid, b, rule.get("colour") if rule else None)
+                self._tick_colour(bid, b, self._scene_colour(rule["scene"]) if rule else None)
             else:
                 self.cmem.pop(bid, None)
             if strip:
@@ -766,8 +904,13 @@ class SceneHub:
         elif mem["scene"] in self.lib.items and self.lib.items[mem["scene"]]["release"] == "stop":
             self._enqueue(did, "stop", mem["scene"])
 
+    def _scene_colour(self, sid: str | None) -> str | None:
+        """De kleur van een lampscène, of None."""
+        it = self.lib.items.get(sid) if sid else None
+        return it["def"]["color"].lower() if it and self.lib.is_lamp(it["def"]) else None
+
     def _tick_colour(self, bid: str, b: dict, colour: str | None) -> None:
-        """De kleur van de regel die nu klopt, of None (geen regel, of een regel met alleen een scène). Pas bij een andere kleur dan de vorige ronde gaat er iets naar de
+        """De kleur van de lampscène van de regel die nu klopt, of None (geen regel). Pas bij een andere kleur dan de vorige ronde gaat er iets naar de
         lampen. Mislukt dat (een lamp offline), dan blijft het verschil bestaan en proberen we het opnieuw na COLOUR_RETRY seconden: de regel klopt nog steeds."""
         mem = self.cmem.get(bid)
         if mem is None or colour is None:
@@ -793,14 +936,17 @@ class SceneHub:
         self.hub._poke()
         return res
 
-    def apply_colour(self, bid: str, colour) -> dict:
-        """De kleurkiezer van het blok: de kleur wordt bewaard en gaat meteen naar de lampen. Raakt de regels en hun geheugen niet."""
+    def apply_scene(self, bid: str, sid) -> dict:
+        """▶ bij een lampscène: de kleur gaat nu naar de lampen van het blok. Raakt de regels en hun geheugen niet."""
         b = self.rules.items.get(bid)
         if b is None:
             raise ModelError("onbekend blok Scènes")
-        b["colour"] = colours.clean_colour(colour)
-        self.rules.save()
-        return self._push_colour(bid, b, b["colour"], "hand")
+        if b["type"] != "lamp":
+            raise ModelError("alleen een lampblok zet een kleur op lampen")
+        colour = self._scene_colour(sid) if isinstance(sid, str) and self.lib.items.get(sid, {}).get("owner") == bid else None
+        if colour is None:
+            raise ModelError("onbekende scène van dit blok")
+        return self._push_colour(bid, b, colour, "hand")
 
     def _unbounded(self, sid: str) -> bool:
         """Een scène zonder eigen einde (een nachtlamp, een lus): het apparaat kapt die zelf af na zijn plafond (de kidswekker: `hold_min`, standaard 60 minuten)."""
@@ -1419,12 +1565,12 @@ class SceneHub:
             note = self.rnote.get(bid) or {"idx": None, "unsure": False}
             dev = self.hub.devices.get(b["device"]) if b["device"] else None
             ins = [{**i, "value": self._read(i["ref"])} for i in b["inputs"]]
-            rules = [{"scene": r["scene"], "scene_name": self.lib.name(r["scene"]) if r["scene"] else "", "colour": r.get("colour"), "when": r["when"],
+            rules = [{"scene": r["scene"], "scene_name": self.lib.name(r["scene"]) if r["scene"] else "", "colour": self._scene_colour(r["scene"]), "when": r["when"],
                       "text": [sr.condition_text(c, names) for c in r["when"]], "on": note["idx"] == n} for n, r in enumerate(b["rules"])]
             idx = note["idx"]
             out.append({"id": bid, "name": b["name"], "device": b["device"], "device_name": dev["name"] if dev else "", "online": bool(dev and b["device"] in self.hub.online),
                         "ready": bool(dev and dev["scn"]["cap"]), "inputs": ins, "rules": rules, "inext": b["inext"], "active": b["rules"][idx]["scene"] if idx is not None else None,
                         "active_rule": idx, "unsure": note["unsure"],
-                        "active_colour": b["rules"][idx].get("colour") if idx is not None else None, "lamps": b["lamps"], "colour": b["colour"],
+                        "type": b["type"], "active_colour": self._scene_colour(b["rules"][idx]["scene"]) if idx is not None else None, "lamps": b["lamps"],
                         "colour_status": self.cnote.get(bid) or {"text": "nog niet toegepast", "ok": True}})
         return out

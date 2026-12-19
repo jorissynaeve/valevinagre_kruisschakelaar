@@ -166,17 +166,19 @@ Een Tuya-blok (van hier, of gekozen bij een andere installatie) heeft poorten zo
 * **Keuze** (*+ Module → Waarden*): een 0/1-ingang kiest tussen twee getallen. Is de ingang 1, dan geeft de module het eerste getal, is ze 0 het tweede (met decimalen en negatief mag); is de ingang onbekend of niet aangesloten, dan is de uitgang onbekend. Bv. *Groter dan* (zonne-overschot) → Keuze 16 / 6 → een getal-ingang van een sprinkler, of een instelling van een Tuya-toestel (zie *Tuya instellen*). Een getal in de ingang zelf kan niet: zet er eerst een *Groter dan* of *Kleiner dan* tussen.
 * **Groter dan** en **Kleiner dan** (*+ Module → Vergelijken*): 1 als de waarde boven of onder een grens ligt (met decimalen, bv. 3.5 kW). Die 0/1 sluit je aan op alles wat een 0/1 neemt: de disable- of aan/uit-ingang van een lamp, *En* en *Of*, het blokkeren van een sprinkler, of de routine hieronder.
 
-## Kleur voor RGB-lampen (in het blok Scènes)
+## Scènes voor lampen (kleur)
 
-Het blok **Scènes** (*+ Module → Routines → Scènes*) kiest niet alleen welke scène een ledstrip speelt, maar kan ook de **kleur van Tuya-lampen** zetten. De ledstrip is optioneel: een blok met alleen lampen mag, en een blok mag allebei hebben. Een blok dat in 0.67 als *Kleur (RGB)* bestond, is bij de update vanzelf een blok Scènes zonder ledstrip geworden (zelfde lampen, kleur en plek).
+*+ Module → Routines → Scènes (lampen)*: hetzelfde blok **Scènes** als voor een ledstrip, maar het stuurt **Tuya-RGB-lampen**. Elk blok heeft één type, dat je bovenaan de zijbalk kiest: *een ledstrip* (scènes met meerdere kleuren en effecten, zie hieronder) of *lampen* (scènes met **één kleur**). Daaronder kies je de apparaten die bij dat type passen. Het type kan niet veranderen zolang het blok scènes heeft.
 
-* **Lampen**: kies in de zijbalk onder *Lampen (kleur)* de Tuya-toestellen met een beschrijfbaar `colour_data` of `colour_data_v2` (hier of bij een andere installatie).
-* **Kleur nu**: de kleurkiezer bewaart de kleur en zet haar **meteen** op alle lampen. *Opnieuw toepassen* stuurt dezelfde kleur nog eens, bv. nadat een lamp weer aan het net hing.
-* **Regels**: een regel heeft een scène, een kleur of allebei (*geen scène* + vinkje *kleur*). Klopt een regel, dan krijgen de lampen zijn kleur. Zo kan een 0/1 of een tijd de kleur kiezen, net zoals hij een scène kiest.
-* De kleur gaat naar de lampen **zodra de regels een andere kleur kiezen**, nooit bij een herstart, een nieuw blok of een wijziging van de regels of lampen: dan wordt alleen onthouden wat er klopt. Klopt geen regel met een kleur, dan blijven de lampen zoals ze zijn. Een lamp die niet reageerde, wordt na een minuut opnieuw geprobeerd zolang de regel klopt.
+* **Scènes zijn van het blok**: elk blok heeft zijn eigen scènes. Een scène wordt niet gedeeld met een ander blok en er is geen gedeelde bibliotheek meer; een blok verwijderen verwijdert zijn scènes.
+* **Lampen**: de Tuya-toestellen met een beschrijfbaar `colour_data` of `colour_data_v2` (hier of bij een andere installatie).
+* **Een lampscène** is een naam en een kleur. ▶ zet de kleur nu op alle lampen van het blok.
+* **Regels** kiezen een scène van het blok, net als bij een ledstrip: de eerste regel waarvan alle voorwaarden kloppen. De lampen krijgen de kleur van die scène **zodra de regels een andere scène kiezen**, nooit bij een herstart, een nieuw blok of een wijziging van het blok, een scène of de lampen: dan wordt alleen onthouden wat er klopt. Klopt er geen regel, dan blijven de lampen zoals ze zijn. Een lamp die niet reageerde, wordt na een minuut opnieuw geprobeerd zolang de regel klopt.
 * De lamp gaat daarbij in **kleurmodus** (`work_mode` op `colour`): in `white` negeert hij `colour_data`. Een lamp die **uit** staat blijft uit; zet hem aan via het Tuya-blok.
 * Een lamp die niet reageert houdt de rest niet tegen: de status zegt hoeveel lampen de kleur kregen en waarom een andere niet.
-* Op het Tuya-blok zelf staat een lamp met een kleurdatapunt ook onder *Bedienen*, met dezelfde kleurkiezer, en de waarde toont `#rrggbb` in plaats van de ruwe tekst. `colour_data` is geen RGB maar HSV als hex-tekst (`HHHH SSSS VVVV`, tint 0-360, de rest 0-1000); de omrekening doet de add-on.
+* Op het Tuya-blok zelf staat een lamp met een kleurdatapunt ook onder *Bedienen*, met een kleurkiezer, en de waarde toont `#rrggbb` in plaats van de ruwe tekst. `colour_data` is geen RGB maar HSV als hex-tekst (`HHHH SSSS VVVV`, tint 0-360, de rest 0-1000); de omrekening doet de add-on.
+
+**Overgang**: een blok *Kleur (RGB)* uit 0.67 en een blok met lampen uit 0.68 zijn bij de update een lampblok geworden, met de kleuren als scènes (een regel met een kleur kreeg een scène met die kleur). Scènes die uit de gedeelde bibliotheek kwamen, zijn nu van het blok dat ze gebruikt (gebruiken twee blokken dezelfde, dan heeft elk een eigen kopie); scènes die geen blok gebruikte, staan in een nieuw blok *Losse scènes*, zodat er niets verdwijnt. Een 0.68-blok met een ledstrip én lampen houdt de ledstrip: de lampen vallen weg.
 
 ## Tuya instellen
 
@@ -676,7 +678,7 @@ De camera heeft een vast IP nodig (reserveer het in je router). Zonder webhook v
 
 ## Scènes voor ledstrips (de kidswekker)
 
-Scènes zitten niet in het blok van het apparaat zelf, maar in een eigen blok **Scènes** (+ Module → Routines). Dat blok kiest welke scène een ledstrip (HUISDEV 1.1, bijvoorbeeld de kidswekker) speelt. Het apparaatblok toont alleen een verwijzing naar dat blok.
+Scènes zitten niet in het blok van het apparaat zelf, maar in een eigen blok **Scènes** (+ Module → Routines). Elke scène is van één blok en wordt niet gedeeld met een ander blok. Dat blok kiest welke scène een ledstrip (HUISDEV 1.1, bijvoorbeeld de kidswekker) speelt. Het apparaatblok toont alleen een verwijzing naar dat blok.
 
 1. **Scènes maken**: in de zijbalk van het blok, onder *Scènes*. Kies een soort (statisch, kleurverloop, zonsopkomst, wekker, regenboog), vul de parameters in en bewaar. De voorbeeldstrip toont wat de scène doet. Bij *als de scène niet meer geldt* kies je of ze stopt of uitloopt. De bibliotheek is gedeeld: alle blokken gebruiken dezelfde scènes.
 2. **Ledstrip kiezen**: kies het apparaat dat dit blok bedient. Een apparaat heeft hoogstens één blok. De scènes uit de regels staan vanzelf in de slots van het apparaat; een scène die in geen enkele regel staat, staat er niet.
