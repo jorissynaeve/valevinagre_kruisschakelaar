@@ -216,10 +216,7 @@ class Library:
     def compile(defn) -> bytes | None:
         """De bytes van een ledstripscène; None voor een lampscène (`{"kind": "lamp", "color": "#rrggbb"}`: een kleur voor Tuya-lampen, niets voor een ledstrip)."""
         if Library.is_lamp(defn):
-            extra = sorted(set(defn) - {"kind", "color"})
-            if extra:
-                raise ModelError(f"scène: onbekend veld {', '.join(extra)}")
-            colours.clean_colour(defn.get("color"), "scène: kleur")
+            colours.clean_scene(defn)
             return None
         try:
             data = sc.compile_def(defn)
@@ -374,7 +371,7 @@ class SceneHub:
         """De lampscène van dit blok met deze kleur: die er al is, of een nieuwe."""
         for sid in self.owned(bid):
             d = self.lib.items[sid]["def"]
-            if self.lib.is_lamp(d) and d["color"] == colour:
+            if self.lib.is_lamp(d) and d.get("color") == colour and d.get("power", "keep") == "keep":
                 return sid
         return self.lib.add({"name": name or f"Kleur {colour}", "def": {"kind": "lamp", "color": colour}}, bid)
 
@@ -878,7 +875,7 @@ class SceneHub:
                 self.cmem.pop(bid, None)
                 continue
             if lamps:
-                self._tick_colour(bid, b, self._scene_colour(rule["scene"]) if rule else None)
+                self._tick_colour(bid, b, self._scene_effect(rule["scene"]) if rule else None)
             else:
                 self.cmem.pop(bid, None)
             if strip:
@@ -907,32 +904,46 @@ class SceneHub:
     def _scene_colour(self, sid: str | None) -> str | None:
         """De kleur van een lampscène, of None."""
         it = self.lib.items.get(sid) if sid else None
-        return it["def"]["color"].lower() if it and self.lib.is_lamp(it["def"]) else None
+        return it["def"]["color"].lower() if it and self.lib.is_lamp(it["def"]) and it["def"].get("color") else None
 
-    def _tick_colour(self, bid: str, b: dict, colour: str | None) -> None:
-        """De kleur van de lampscène van de regel die nu klopt, of None (geen regel). Pas bij een andere kleur dan de vorige ronde gaat er iets naar de
+    def _scene_effect(self, sid: str | None) -> str | None:
+        """Wat een lampscène doet (colours.effect), of None."""
+        it = self.lib.items.get(sid) if sid else None
+        return colours.effect(it["def"]) if it and self.lib.is_lamp(it["def"]) else None
+
+    def _scene_power(self, sid: str | None) -> str | None:
+        it = self.lib.items.get(sid) if sid else None
+        return it["def"].get("power", "keep") if it and self.lib.is_lamp(it["def"]) else None
+
+    def _tick_colour(self, bid: str, b: dict, effect: str | None) -> None:
+        """Wat de lampscène van de regel die nu klopt doet (`colours.effect`: kleur, kleur en aan, of uit), of None (geen regel). Pas bij iets anders dan de vorige ronde gaat er iets naar de
         lampen. Mislukt dat (een lamp offline), dan blijft het verschil bestaan en proberen we het opnieuw na COLOUR_RETRY seconden: de regel klopt nog steeds."""
         mem = self.cmem.get(bid)
-        if mem is None or colour is None:
-            self.cmem[bid] = {"colour": colour}
+        if mem is None or effect is None:
+            self.cmem[bid] = {"colour": effect}
             self.cwait.pop(bid, None)
             return
-        if mem["colour"] == colour or self.cwait.get(bid, 0) > self.mono():
+        if mem["colour"] == effect or self.cwait.get(bid, 0) > self.mono():
             return
-        res = self._push_colour(bid, b, colour, "regels")
+        res = self._push_colour(bid, b, self._effect_def(effect), "regels")
         if res["ok"]:
-            self.cmem[bid] = {"colour": colour}
+            self.cmem[bid] = {"colour": effect}
             self.cwait.pop(bid, None)
         else:
             self.cwait[bid] = self.mono() + COLOUR_RETRY
 
-    def _push_colour(self, bid: str, b: dict, colour: str, how: str) -> dict:
-        res = colours.push(getattr(self.hub.engine, "points", None), b["lamps"], colour)
+    @staticmethod
+    def _effect_def(effect: str) -> dict:
+        return {"kind": "lamp", "power": "off"} if effect == "off" else {"kind": "lamp", "color": effect[:7], "power": "on" if effect.endswith("+on") else "keep"}
+
+    def _push_colour(self, bid: str, b: dict, defn: dict, how: str) -> dict:
+        defn = colours.clean_scene(defn)
+        res = colours.push(getattr(self.hub.engine, "points", None), b["lamps"], defn)
         prev = self.cnote.get(bid)
         self.cnote[bid] = {"text": res["text"], "ok": res["ok"]}
         if not prev or prev["text"] != res["text"] or how == "hand":  # een lamp die blijft weigeren vult het logboek niet elke minuut
             log.info("%s: %s", b["name"], res["text"])
-            self.hub.engine._emit("colour", what="set" if res["ok"] else "failed", block=bid, name=b["name"], color=colour, sent=res["sent"], failed=len(res["failed"]), how=how)
+            self.hub.engine._emit("colour", what="set" if res["ok"] else "failed", block=bid, name=b["name"], color=defn.get("color"), power=defn["power"], sent=res["sent"], failed=len(res["failed"]), how=how)
         self.hub._poke()
         return res
 
@@ -943,10 +954,10 @@ class SceneHub:
             raise ModelError("onbekend blok Scènes")
         if b["type"] != "lamp":
             raise ModelError("alleen een lampblok zet een kleur op lampen")
-        colour = self._scene_colour(sid) if isinstance(sid, str) and self.lib.items.get(sid, {}).get("owner") == bid else None
-        if colour is None:
+        it = self.lib.items.get(sid) if isinstance(sid, str) else None
+        if not it or it["owner"] != bid or not self.lib.is_lamp(it["def"]):
             raise ModelError("onbekende scène van dit blok")
-        return self._push_colour(bid, b, colour, "hand")
+        return self._push_colour(bid, b, it["def"], "hand")
 
     def _unbounded(self, sid: str) -> bool:
         """Een scène zonder eigen einde (een nachtlamp, een lus): het apparaat kapt die zelf af na zijn plafond (de kidswekker: `hold_min`, standaard 60 minuten)."""
@@ -1565,12 +1576,13 @@ class SceneHub:
             note = self.rnote.get(bid) or {"idx": None, "unsure": False}
             dev = self.hub.devices.get(b["device"]) if b["device"] else None
             ins = [{**i, "value": self._read(i["ref"])} for i in b["inputs"]]
-            rules = [{"scene": r["scene"], "scene_name": self.lib.name(r["scene"]) if r["scene"] else "", "colour": self._scene_colour(r["scene"]), "when": r["when"],
+            rules = [{"scene": r["scene"], "scene_name": self.lib.name(r["scene"]) if r["scene"] else "", "colour": self._scene_colour(r["scene"]), "power": self._scene_power(r["scene"]), "when": r["when"],
                       "text": [sr.condition_text(c, names) for c in r["when"]], "on": note["idx"] == n} for n, r in enumerate(b["rules"])]
             idx = note["idx"]
             out.append({"id": bid, "name": b["name"], "device": b["device"], "device_name": dev["name"] if dev else "", "online": bool(dev and b["device"] in self.hub.online),
                         "ready": bool(dev and dev["scn"]["cap"]), "inputs": ins, "rules": rules, "inext": b["inext"], "active": b["rules"][idx]["scene"] if idx is not None else None,
                         "active_rule": idx, "unsure": note["unsure"],
-                        "type": b["type"], "active_colour": self._scene_colour(b["rules"][idx]["scene"]) if idx is not None else None, "lamps": b["lamps"],
+                        "type": b["type"], "active_colour": self._scene_colour(b["rules"][idx]["scene"]) if idx is not None else None,
+                        "active_power": self._scene_power(b["rules"][idx]["scene"]) if idx is not None else None, "lamps": b["lamps"],
                         "colour_status": self.cnote.get(bid) or {"text": "nog niet toegepast", "ok": True}})
         return out

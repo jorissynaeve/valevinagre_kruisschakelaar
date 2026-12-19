@@ -20,11 +20,14 @@ class Lamps:
     def __init__(self):
         self.devices = {"ld": {}, "ld_2": {}, "kapot": {}}
         self.sent, self.refuse = [], {"kapot": "geen verbinding met het toestel"}
+        self.nopower = set()  # toestellen zonder aan/uit-datapunt
 
     def status(self):
         return [{"id": d, "name": {"ld": "LD - WiFi", "ld_2": "LD - WiFi 2", "kapot": "Kapot"}[d], "online": True,
                  "points": [{"dp": "24", "name": "colour_data", "value": "000503e803e8", "colour": "#ff1500", "colour_rw": True, "rw": False, "type": "string",
-                             "unit": "", "options": [], "hide": False, "diag": False}]} for d in self.devices]
+                             "unit": "", "options": [], "hide": False, "diag": False},
+                            ] + ([] if d in self.nopower else [{"dp": "20", "name": "switch_led", "value": True, "rw": True, "type": "bool", "unit": "", "options": [], "hide": False, "diag": False}])}
+                for d in self.devices]
 
     def set(self, did, dp, value):
         if did in self.refuse:
@@ -443,5 +446,63 @@ def test_the_api_makes_a_lamp_block_with_scenes_and_plays_them(tmp_path, monkeyp
             assert (await c.delete(f"/api/scenerules/{bid}")).status == 200 and (await (await c.get("/api/scenes")).json()) == []
         finally:
             await c.close()
+            await shutdown(hub, esp)
+    asyncio.run(go())
+
+
+# ------------------------------------------------------------ aan en uit in een lampscène
+
+def test_a_scene_says_whether_the_lamp_goes_on_off_or_stays():
+    assert colours.clean_scene({"kind": "lamp", "color": "#FF0000"}) == {"kind": "lamp", "color": "#ff0000", "power": "keep"}, "zonder power: zoals vóór 0.70"
+    assert colours.clean_scene({"kind": "lamp", "color": RED, "power": "on"})["power"] == "on"
+    assert colours.clean_scene({"kind": "lamp", "power": "off"}) == {"kind": "lamp", "power": "off"}, "uit heeft geen kleur nodig"
+    for bad, word in (({"kind": "lamp", "power": "uit"}, "power"), ({"kind": "lamp", "power": "on"}, "#rrggbb"), ({"kind": "lamp"}, "#rrggbb"), ({"kind": "lamp", "color": RED, "x": 1}, "onbekend veld")):
+        with pytest.raises(ModelError, match=word):
+            colours.clean_scene(bad)
+    assert [colours.effect({"kind": "lamp", "color": RED, **p}) for p in ({}, {"power": "on"}, {"power": "off"})] == [RED, RED + "+on", "off"]
+
+
+def test_push_sets_the_colour_then_the_power_and_off_only_switches_off():
+    lamps = Lamps()
+    pts = Points(lamps)
+    assert colours.push(pts, [T1, T2], {"kind": "lamp", "color": BLUE, "power": "on"}) == {"ok": True, "sent": 2, "failed": [], "text": "#0000ff en aan gezet op 2 lampen"}
+    assert lamps.sent == [("ld", "24", BLUE), ("ld", "20", "ON"), ("ld_2", "24", BLUE), ("ld_2", "20", "ON")]
+    lamps.sent.clear()
+    assert colours.push(pts, [T1, T2], {"kind": "lamp", "power": "off"})["text"] == "uit gezet op 2 lampen"
+    assert lamps.sent == [("ld", "20", "OFF"), ("ld_2", "20", "OFF")], "uit raakt de kleur niet aan"
+    lamps.sent.clear()
+    assert colours.push(pts, [T1], {"kind": "lamp", "color": RED})["text"] == "#ff0000 gezet op 1 lamp" and lamps.sent == [("ld", "24", RED)], "zo laten: geen aan/uit"
+    lamps.sent.clear()
+    lamps.nopower.add("ld_2")
+    out = colours.push(pts, [T1, T2], {"kind": "lamp", "power": "off"})
+    assert not out["ok"] and out["sent"] == 1 and "aan/uit-datapunt" in out["text"] and lamps.sent == [("ld", "20", "OFF")]
+    out = colours.push(pts, [T2], {"kind": "lamp", "color": RED, "power": "keep"})
+    assert out["ok"], "zonder aan/uit-datapunt kan een kleur nog wel als de lamp aan of uit blijft"
+
+
+def test_a_rule_that_chooses_an_off_scene_switches_the_lamps_off(tmp_path, monkeypatch):
+    async def go():
+        r, hub, esp, did, clock, bid, tuya, setter, red, blue = await garden(tmp_path, monkeypatch)
+        try:
+            off = hub.scn.add({"block": bid, "name": "Uit", "def": {"kind": "lamp", "power": "off"}})
+            on = hub.scn.add({"block": bid, "name": "Aan rood", "def": {"kind": "lamp", "color": RED, "power": "on"}})
+            hub.scn.update_block(bid, {"rules": [{"scene": on, "when": [{"op": "on", "in": "i1"}]}, {"scene": off, "when": [{"op": "off", "in": "i1"}]}]})
+            setter(False)
+            hub.tick()
+            assert tuya.sent == [] and hub.scn.cmem[bid] == {"colour": "off"}, "de eerste stand: niets"
+            setter(True)
+            hub.tick()
+            assert tuya.sent == [("ld", "24", RED), ("ld", "20", "ON"), ("ld_2", "24", RED), ("ld_2", "20", "ON")]
+            tuya.sent.clear()
+            setter(False)
+            hub.tick()
+            assert tuya.sent == [("ld", "20", "OFF"), ("ld_2", "20", "OFF")]
+            v = hub.scn.rules_view()[0]
+            assert v["active_power"] == "off" and v["active_colour"] is None and v["colour_status"]["text"] == "uit gezet op 2 lampen"
+            assert [x["power"] for x in v["rules"]] == ["on", "off"]
+            assert any(e["t"] == "colour" and e["power"] == "off" and e["color"] is None for e in r.engine.log)
+            tuya.sent.clear()
+            assert hub.scn.apply_scene(bid, on)["ok"] and tuya.sent[1] == ("ld", "20", "ON"), "▶ doet hetzelfde"
+        finally:
             await shutdown(hub, esp)
     asyncio.run(go())

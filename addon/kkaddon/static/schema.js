@@ -1041,7 +1041,7 @@ function scScenes(b) {
   const badge = lamp ? (lamps.length ? `${lamps.length} ${lamps.length === 1 ? 'lamp' : 'lampen'}` : 'geen lampen') : b.device ? (b.ready ? scCut(b.device_name, 14) : 'geen scènes') : 'geen apparaat';
   const cs = b.colour_status;
   const last = lamp
-    ? `<rect x="${b.x + 12}" y="${y - 9}" width="22" height="16" rx="4" fill="${b.active_colour ? esc(b.active_colour) : 'none'}" stroke="rgba(0,0,0,.35)"><title>${b.active_colour ? `${esc(b.active_colour)} (door een regel gekozen)` : 'geen scène gekozen'}</title></rect>
+    ? `<rect x="${b.x + 12}" y="${y - 9}" width="22" height="16" rx="4" fill="${b.active_colour ? esc(b.active_colour) : 'none'}" stroke="rgba(0,0,0,.35)"><title>${b.active_power === 'off' ? 'uit (door een regel gekozen)' : b.active_colour ? `${esc(b.active_colour)}${b.active_power === 'on' ? ' en aan' : ''} (door een regel gekozen)` : 'geen scène gekozen'}</title></rect>${b.active_power === 'off' ? `<text x="${b.x + 23}" y="${y + 3}" text-anchor="middle" font-size="11" fill="currentColor">⏻</text>` : ''}
       <text class="bkt" x="${b.x + 42}" y="${y + 4}">${esc(scCut(b.active_name ? `${b.active_name} → ${lamps.length === 1 ? b.labels[0] : `${lamps.length} lampen`}` : 'geen scène', 26))}<title>${esc(b.labels.join('\n') || 'Kies lampen in de zijbalk')}</title></text>`
     : `<text class="bkt" x="${b.x + 11}" y="${y + 4}">▶ ${esc(b.active_name ? scCut(b.active_name, 28) : 'geen scène')}<title>${b.rules.length} regels, de eerste die klopt bepaalt de scène</title></text>`;
   return `<g class="bk scn t-spr ${SC.sel === b.key ? 'sel' : ''}" data-block="${esc(b.key)}">

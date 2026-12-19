@@ -172,9 +172,9 @@ Een Tuya-blok (van hier, of gekozen bij een andere installatie) heeft poorten zo
 
 * **Scènes zijn van het blok**: elk blok heeft zijn eigen scènes. Een scène wordt niet gedeeld met een ander blok en er is geen gedeelde bibliotheek meer; een blok verwijderen verwijdert zijn scènes.
 * **Lampen**: de Tuya-toestellen met een beschrijfbaar `colour_data` of `colour_data_v2` (hier of bij een andere installatie).
-* **Een lampscène** is een naam en een kleur. ▶ zet de kleur nu op alle lampen van het blok.
+* **Een lampscène** is een naam met een keuze wat de lampen doen: **kleur en aan** (de kleur, en de lamp gaat aan), **alleen kleur** (een lamp die uit staat blijft uit; zo werkten scènes in 0.69) of **uit** (de lamp gaat uit, de kleur blijft zoals ze was). Een regel *ingang is 0 → scène Uit* zet de lampen dus uit. ▶ voert de scène nu uit op alle lampen van het blok. Aan en uit gaan via het datapunt `switch_led` (of `switch`) van de lamp; heeft een lamp dat niet, dan meldt de status dat.
 * **Regels** kiezen een scène van het blok, net als bij een ledstrip: de eerste regel waarvan alle voorwaarden kloppen. De lampen krijgen de kleur van die scène **zodra de regels een andere scène kiezen**, nooit bij een herstart, een nieuw blok of een wijziging van het blok, een scène of de lampen: dan wordt alleen onthouden wat er klopt. Klopt er geen regel, dan blijven de lampen zoals ze zijn. Een lamp die niet reageerde, wordt na een minuut opnieuw geprobeerd zolang de regel klopt.
-* De lamp gaat daarbij in **kleurmodus** (`work_mode` op `colour`): in `white` negeert hij `colour_data`. Een lamp die **uit** staat blijft uit; zet hem aan via het Tuya-blok.
+* De lamp gaat bij een kleur in **kleurmodus** (`work_mode` op `colour`): in `white` negeert hij `colour_data`.
 * Een lamp die niet reageert houdt de rest niet tegen: de status zegt hoeveel lampen de kleur kregen en waarom een andere niet.
 * Op het Tuya-blok zelf staat een lamp met een kleurdatapunt ook onder *Bedienen*, met een kleurkiezer, en de waarde toont `#rrggbb` in plaats van de ruwe tekst. `colour_data` is geen RGB maar HSV als hex-tekst (`HHHH SSSS VVVV`, tint 0-360, de rest 0-1000); de omrekening doet de add-on.
 

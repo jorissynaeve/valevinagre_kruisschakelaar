@@ -339,7 +339,7 @@ function scqRule(b, r, n) {
   const sceneOpt = own.map((s) => `<option value="${esc(s.id)}" ${s.id === r.scene ? 'selected' : ''}>${esc(s.name)}</option>`).join('');
   const missing = own.some((s) => s.id === r.scene) ? '' : `<option value="${esc(r.scene)}" selected>${esc(r.scene_name)}</option>`;
   const on = b.rules[n] && b.rules[n].on;
-  const swatch = r.colour ? `<span class="qsw" style="background:${esc(r.colour)}" title="${esc(r.colour)}"></span>` : '';
+  const swatch = r.power === 'off' ? '<span class="qsw qoff" title="uit">⏻</span>' : r.colour ? `<span class="qsw" style="background:${esc(r.colour)}" title="${esc(r.colour)}${r.power === 'on' ? ' en aan' : ''}"></span>` : '';
   return `<div class="qrule ${on ? 'qon' : ''}"><div class="row"><b>${n + 1}.</b> dan scène ${swatch}<select data-qr="${n}" data-qf="scene">${missing}${sceneOpt}</select>${on ? '<span class="badge ok">klopt nu</span>' : ''}
       <span class="scnbtns"><button class="btn small" type="button" data-sc="qup" data-r="${n}" ${n ? '' : 'disabled'} title="Eerder">↑</button><button class="btn small" type="button" data-sc="qdown" data-r="${n}" ${n < b.rules.length - 1 ? '' : 'disabled'} title="Later">↓</button><button class="btn small danger" type="button" data-sc="qdelrule" data-r="${n}" title="Regel weghalen">✕</button></span></div>
     <div class="sub">als</div>${r.when.map((c, k) => scqCond(b, r, n, c, k)).join('')}
@@ -359,12 +359,13 @@ function scqLamps(b) { // de Tuya-lampen met een kleurdatapunt die dit blok stuu
 
 function scqLampScenes(b) { // de scènes van een lampblok: een naam en een kleur, ▶ zet de kleur nu op de lampen
   const own = scqScenes(b), st = b.colour_status || { ok: true, text: '' };
-  const rows = own.map((s) => `<div class="row qlsc"><input type="text" maxlength="60" data-lsc="name" data-s="${esc(s.id)}" value="${esc(s.name)}">
-      <input type="color" data-lsc="color" data-s="${esc(s.id)}" value="${esc((s.def && s.def.color) || '#ffffff')}">
+  const rows = own.map((s) => { const d = s.def || {}, power = d.power || 'keep'; return `<div class="row qlsc"><input type="text" maxlength="60" data-lsc="name" data-s="${esc(s.id)}" value="${esc(s.name)}">
+      <select data-lsc="power" data-s="${esc(s.id)}" title="Wat de lamp doet"><option value="on" ${power === 'on' ? 'selected' : ''}>kleur en aan</option><option value="keep" ${power === 'keep' ? 'selected' : ''}>alleen kleur</option><option value="off" ${power === 'off' ? 'selected' : ''}>uit</option></select>
+      ${power === 'off' ? '' : `<input type="color" data-lsc="color" data-s="${esc(s.id)}" value="${esc(d.color || '#ffffff')}">`}
       <button class="btn small" type="button" data-sc="lscplay" data-s="${esc(s.id)}" title="Nu op de lampen zetten" ${(b.lamps || []).length ? '' : 'disabled'}>▶</button>
-      <button class="btn small danger" type="button" data-sc="lscdel" data-s="${esc(s.id)}" title="Scène weghalen">✕</button></div>`).join('');
+      <button class="btn small danger" type="button" data-sc="lscdel" data-s="${esc(s.id)}" title="Scène weghalen">✕</button></div>`; }).join('');
   return `<h2>Scènes</h2>
-    <div class="sub">Elke scène is een kleur voor de lampen van dit blok. Een regel hierboven kiest de scène; de kleur gaat naar de lampen zodra de regels een andere scène kiezen, nooit bij een herstart of een wijziging van het blok. De lamp gaat in kleurmodus maar niet aan: een lamp die uit staat blijft uit. Scènes zijn van dit blok en worden niet gedeeld.</div>
+    <div class="sub">Elke scène zegt wat de lampen van dit blok doen: <b>kleur en aan</b> (de kleur, en de lamp gaat aan), <b>alleen kleur</b> (een lamp die uit staat blijft uit) of <b>uit</b>. Een regel hierboven kiest de scène; dat gaat naar de lampen zodra de regels een andere scène kiezen, nooit bij een herstart of een wijziging van het blok. Scènes zijn van dit blok en worden niet gedeeld.</div>
     ${rows || '<div class="sub">Nog geen scènes.</div>'}
     <div class="row" style="margin-top:6px"><button class="btn small" type="button" data-sc="lscnew" data-id="${esc(b.id)}">Nieuwe scène</button>${(b.lamps || []).length ? `<span class="badge ${st.ok ? '' : 'bad'}">${esc(st.text)}</span>` : ''}</div>`;
 }
@@ -467,7 +468,7 @@ Object.assign(SC_ACTIONS, {
   qlamprm: (d) => { const b = scqBlock(); if (b) return scqSave(b, { lamps: b.lamps.filter((_, i) => i !== +d.i) }); },
   lscnew: async (d) => { // een nieuwe lampscène: wit, daarna kies je de kleur
     const b = scqBlock(), n = scqScenes(b || { id: d.id }).length + 1;
-    try { await api('POST', 'scenes', { block: d.id, name: `Kleur ${n}`, def: { kind: 'lamp', color: '#ffffff' } }); } finally { await scnReload(); }
+    try { await api('POST', 'scenes', { block: d.id, name: `Kleur ${n}`, def: { kind: 'lamp', color: '#ffffff', power: 'on' } }); } finally { await scnReload(); }
   },
   lscdel: async (d) => {
     const b = scqBlock();
@@ -549,7 +550,10 @@ document.addEventListener('change', (ev) => {
   } else if (t.dataset.lsc && scqBlock()) { // de naam of de kleur van een lampscène
     const s = SCN.lib.find((x) => x.id === t.dataset.s);
     if (!s) return;
-    const body = t.dataset.lsc === 'name' ? { name: t.value.trim() || s.name } : { def: { kind: 'lamp', color: t.value } };
+    const d = s.def || {};
+    const body = t.dataset.lsc === 'name' ? { name: t.value.trim() || s.name }
+      : t.dataset.lsc === 'power' ? { def: { kind: 'lamp', power: t.value, ...(t.value === 'off' && !d.color ? {} : { color: d.color || '#ffffff' }) } }
+        : { def: { kind: 'lamp', power: d.power || 'keep', color: t.value } };
     act(async () => { try { await api('PUT', `scenes/${s.id}`, body); } finally { await scnReload(); } })();
   } else if (t.dataset.qin && scqBlock()) { // een ingang: naam, soort of bron
     const q = scqBlock(), ins = scqInputs(q), i = ins[+t.dataset.i], f = t.dataset.qin;
@@ -592,7 +596,7 @@ setInterval(() => { if (SCN.live && !document.getElementById('scnlive')) scnLive
     + ' .scnscrub { flex-basis: 100%; } .scnsk { display: flex; align-items: center; gap: 8px; margin-top: 4px; } .scnrange { flex: 1; width: auto; } .scnclock { min-width: 44px; text-align: right; font-variant-numeric: tabular-nums; }'
     + ' .scnstrip { height: 12px; border-radius: 3px; background: #000; margin-top: 3px; }'
     + ' .qin, .qcond, .qrule > .row { display: flex; flex-wrap: wrap; align-items: center; gap: 4px; margin: 3px 0; } .qin select, .qin input[type=text], .qcond select { width: auto; flex: 1 1 110px; min-width: 0; }'
-    + ' .qsw { display: inline-block; width: 14px; height: 14px; border-radius: 3px; border: 1px solid rgba(0,0,0,.35); vertical-align: middle; } .qlsc { display: flex; align-items: center; gap: 4px; margin: 3px 0; } .qlsc input[type=text] { flex: 1 1 110px; min-width: 0; }'
+    + ' .qsw { display: inline-block; width: 14px; height: 14px; border-radius: 3px; border: 1px solid rgba(0,0,0,.35); vertical-align: middle; } .qoff { text-align: center; line-height: 14px; font-size: 11px; background: #eee; } .qlsc { display: flex; align-items: center; gap: 4px; margin: 3px 0; } .qlsc input[type=text] { flex: 1 1 110px; min-width: 0; } .qlsc select { width: auto; flex: 0 1 auto; }'
     + ' .qrule { border: 1px solid var(--line, #ddd); border-radius: 6px; padding: 4px 8px; margin: 6px 0; } .qrule.qon { border-color: #2a8; } .qrule select[data-qf=scene] { width: auto; flex: 1 1 140px; } .qrule .scnbtns { margin-left: auto; display: flex; gap: 4px; }';
   document.head.appendChild(st);
 })();

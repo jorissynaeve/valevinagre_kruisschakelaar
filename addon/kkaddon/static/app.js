@@ -78,7 +78,7 @@ function logText(e) {
       ? `Kring ${groupName(e.group)}: ${e.entity} ${e.on ? 'aan' : 'uit'} → ${e.to.length} ${e.to.length === 1 ? 'volgt' : 'volgen'}${e.skipped.length ? `, ${e.skipped.length} overgeslagen (niet beschikbaar)` : ''}`
       : `Kring ${groupName(e.group)}: ${e.entity} ${e.on ? 'aan' : 'uit'} mislukt (${e.why})`;
     case 'action': return e.what === 'set' ? `Tuya instellen ${e.name}: datapunt ${e.dp} op ${e.value}` : `Tuya instellen ${e.name}: datapunt ${e.dp} op ${e.value} mislukt (${e.why})`;
-    case 'colour': return e.what === 'set' ? `Kleur ${e.name}: ${e.color} op ${e.sent} ${e.sent === 1 ? 'lamp' : 'lampen'} gezet` : `Kleur ${e.name}: ${e.color} op ${e.sent} lampen gezet, ${e.failed} mislukt`;
+    case 'colour': { const what = e.power === 'off' ? 'uit' : `${e.color}${e.power === 'on' ? ' en aan' : ''}`; return e.what === 'set' ? `Lampen ${e.name}: ${what} op ${e.sent} ${e.sent === 1 ? 'lamp' : 'lampen'} gezet` : `Lampen ${e.name}: ${what} op ${e.sent} lampen gezet, ${e.failed} mislukt`; }
     case 'sprinkler': return {
       start: `Sprinkler ${e.name}: gestart ${e.how === 'hand' ? 'met de hand' : 'op de klok'} (${e.cycles} ${e.cycles === 1 ? 'cyclus' : 'cycli'})`,
       done: `Sprinkler ${e.name}: klaar`, stopped: `Sprinkler ${e.name}: gestopt`, blocked: `Sprinkler ${e.name}: gestopt door de ingang blokkeren`,
