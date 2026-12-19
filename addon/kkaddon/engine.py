@@ -29,7 +29,6 @@ from .replay import ReplayTable
 from .sprinkler import TICK as SPRINKLER_TICK
 from .sprinkler import Sprinklers
 from .actions import Actions
-from .colours import Colours
 from .sync import HOLD_EVERY, EntityGroups
 from .virtual import Virtuals
 
@@ -173,7 +172,6 @@ class Engine:
         self._at(HOLD_EVERY, self._hold_tick)
         self.sprinklers = Sprinklers(self)
         self.actions = Actions(self)
-        self.colours = Colours(self)
         self.panel_view: Callable[[], list[dict]] | None = None  # status van de panelen (panelhub.py)
         self.screen_view: Callable[[], list[dict]] | None = None  # status van de schermen (hasphub.py)
         self.tuya_view: Callable[[], list[dict]] | None = None  # status van de Tuya-toestellen, zonder sleutels (tuyahub.py)
@@ -866,7 +864,6 @@ class Engine:
             "modules": [{"id": k, **m, "out": values.get(k)} for k, m in self.model.modules.items()],
             "sprinklers": [{"id": k, **s, "status": self.sprinklers.status(k)} for k, s in self.model.sprinklers.items()],
             "actions": [{"id": k, **a, "status": self.actions.view(k)} for k, a in self.model.actions.items()],
-            "colours": [{"id": k, **c, "status": self.colours.view(k)} for k, c in self.model.colours.items()],
             "panels": self.panel_view() if self.panel_view else [{"id": k, **p, "online": False, "error": "", "greeted": False, "last_seen": None, "relays": [None, None],
                                                                   "temperature": None, "rssi": None} for k, p in self.model.panels.items()],
             "tuya": self.tuya_view() if self.tuya_view else [],

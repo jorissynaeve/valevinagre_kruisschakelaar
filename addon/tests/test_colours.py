@@ -1,14 +1,17 @@
-"""Kleur (RGB): een blok met een kleur en de lampen waar ze naartoe gaat."""
+"""Kleur voor Tuya-lampen als onderdeel van het blok Scènes: de lampen en de kleur van een blok, regels met een kleur (met of zonder scène), de eerste stand die alleen
+onthouden wordt, een lamp die niet reageert, de kleurkiezer, de omzetting van de kleurblokken van 0.67 en het schema."""
+import asyncio
 import json
 
 import pytest
 
-from kkaddon import schema
-from kkaddon.engine import Engine
-from kkaddon.model import MAX_COLOUR_TARGETS, Model, ModelError
+from kkaddon import colours, schema
+from kkaddon import scenerules as sr
+from kkaddon.model import Model, ModelError
 from kkaddon.points import Points
-from rig import KEY, Rig
-from test_web import Env, run
+from tests.rig import KEY
+from tests.test_scenehub import NIGHT, Clock, calls, env, fill, local, settle, shutdown, switch  # noqa: F401
+from tests.test_scenerules import at
 
 
 class Lamps:
@@ -29,170 +32,306 @@ class Lamps:
         self.sent.append((did, dp, value))
 
 
-def engine(targets, color="#00ff00"):
-    m = Model()
-    e = Engine(KEY, m, lambda raw: None, clock=lambda: 1000.0)
-    e.points = Points(Lamps())
-    e.tuya_view = e.points.tuya.status
-    cid = m.add_colour("Voortuin")
-    m.set_colour(cid, color=color, targets=targets)
-    return e, m, cid
-
-
 T1, T2, T3 = {"device": "ld", "dp": "24"}, {"device": "ld_2", "dp": "24"}, {"device": "kapot", "dp": "24"}
+RED, BLUE, GREEN = "#ff0000", "#0000ff", "#00ff00"
 
 
-# ------------------------------------------------------------ het model
-
-def test_a_new_colour_block_sets_nothing_and_has_a_name():
-    m = Model()
-    cid = m.add_colour()
-    assert m.colours[cid] == {"name": "Kleur", "color": "#ffffff", "targets": []}
-    assert m.add_colour() != cid, "een tweede krijgt een eigen id en naam"
-    assert m.colours["kleur_2"]["name"] == "Kleur 2"
+def lamps_of(r):
+    r.engine.points = Points(Lamps())
+    r.engine.tuya_view = r.engine.points.tuya.status
+    return r.engine.points.tuya
 
 
-def test_the_model_checks_a_colour():
-    m = Model()
-    cid = m.add_colour("Voortuin")
-    m.set_colour(cid, color="#FF8800")
-    assert m.colours[cid]["color"] == "#ff8800", "kleine letters"
+# ------------------------------------------------------------ de controle (colours.py en scenerules.py)
+
+def test_a_colour_is_rrggbb_in_lowercase():
+    assert colours.clean_colour("#FF8800") == "#ff8800"
     for bad in ("rood", "#ff00", "ff8800", "#gg0000", "", None, 5):
         with pytest.raises(ModelError, match="#rrggbb"):
-            m.set_colour(cid, color=bad)
-    assert m.colours[cid]["color"] == "#ff8800", "een weigering laat het blok zoals het was"
-    with pytest.raises(ModelError, match="onbekend veld"):
-        m.set_colour(cid, apply=True)
-    with pytest.raises(ModelError, match="onbekende"):
-        m.set_colour("nope", color="#000000")
+            colours.clean_colour(bad)
 
 
-def test_the_model_checks_the_lamps_of_a_colour():
-    m = Model()
-    cid = m.add_colour()
-    m.set_colour(cid, targets=[T1, {"device": "r:atelier:y:ld", "dp": "24"}])  # ook een lamp van een andere installatie
+def test_the_lamps_of_a_block_are_checked():
+    assert colours.clean_lamps(None) == [] and colours.clean_lamps([T1, {"device": "r:atelier:y:ld", "dp": "24"}])[1]["device"] == "r:atelier:y:ld", "ook een lamp van een andere installatie"
     for bad, word in (([{"device": "", "dp": "24"}], "toestel"), ([{"device": "ld", "dp": ""}], "toestel"), ([{"device": "ld", "dp": "abc"}], "datapunt"),
                       ([{"device": "r:atelier:g:hal", "dp": "24"}], "Tuya"), ([T1, T1], "staat er al"), (["ld"], "toestel en een datapunt"),
-                      ([{"device": f"l{n}", "dp": "24"} for n in range(MAX_COLOUR_TARGETS + 1)], "maximaal"), ("ld", "maximaal")):
+                      ([{"device": f"l{n}", "dp": "24"} for n in range(colours.MAX_LAMPS + 1)], "maximaal"), ("ld", "maximaal")):
         with pytest.raises(ModelError, match=word):
-            m.set_colour(cid, targets=bad)
-    assert len(m.colours[cid]["targets"]) == 2
+            colours.clean_lamps(bad)
 
 
-def test_colours_survive_an_export_and_an_import_and_a_removal_clears_the_page(tmp_path):
-    m = Model(tmp_path / "network.json")
-    cid = m.add_colour("Voortuin")
-    m.set_colour(cid, color="#12ab34", targets=[T1, T2])
-    other = Model()
-    other.load_dict(json.loads(json.dumps(m.to_dict())))
-    assert other.colours == m.colours
-    assert Model(tmp_path / "network.json").colours == m.colours, "ook na een herstart"
-    m.set_schema({"pages": [{"id": "voortuin", "name": "Voortuin"}], "blocks": {f"u:{cid}": {"page": "voortuin", "x": 10, "y": 20}}, "switches": {}, "names": {}})
-    assert m.remove_colour(cid) and not m.colours and f"u:{cid}" not in m.schema["blocks"]
-    assert not m.remove_colour(cid)
-    assert "colours" not in m.to_dict(), "leeg: niet in het bestand"
+def test_a_rule_needs_a_scene_or_a_colour_or_both():
+    ins = [{"id": "i1", "name": "A", "kind": "bool", "ref": "x"}]
+    when = [{"op": "on", "in": "i1"}]
+    ok = sr._clean_rules([{"when": when, "colour": "#AA0000"}, {"scene": "s1", "when": when}, {"scene": "s1", "colour": BLUE, "when": when}], ins, {"s1"})
+    assert [(r["scene"], r.get("colour")) for r in ok] == [(None, "#aa0000"), ("s1", None), ("s1", BLUE)]
+    for bad, word in (({"when": when}, "kies een scène of een kleur"), ({"scene": "weg", "when": when}, "kies een scène of een kleur"), ({"colour": "rood", "when": when}, "#rrggbb")):
+        with pytest.raises(ModelError, match=word):
+            sr._clean_rules([bad], ins, {"s1"})
+    assert sr.used_scenes({"rules": ok}) == ["s1"], "een regel met alleen een kleur gebruikt geen scène"
 
 
-# ------------------------------------------------------------ toepassen
-
-def test_applying_sends_the_colour_to_every_lamp():
-    e, m, cid = engine([T1, T2])
-    out = e.colours.apply(cid)
-    assert e.points.tuya.sent == [("ld", "24", "#00ff00"), ("ld_2", "24", "#00ff00")]
-    assert out == {"ok": True, "sent": 2, "failed": [], "text": "#00ff00 gezet op 2 lampen"}
-    assert e.colours.view(cid) == {"text": "#00ff00 gezet op 2 lampen", "ok": True}
-    assert any(ev["t"] == "colour" and ev["what"] == "set" and ev["sent"] == 2 for ev in e.log)
-
-
-def test_one_lamp_that_does_not_answer_does_not_stop_the_others():
-    e, m, cid = engine([T3, T1, T2])
-    out = e.colours.apply(cid)
-    assert [t[0] for t in e.points.tuya.sent] == ["ld", "ld_2"], "de rest kreeg de kleur wel"
-    assert not out["ok"] and out["sent"] == 2 and out["failed"] == [{"device": "kapot", "dp": "24", "why": "geen verbinding met het toestel"}]
-    assert "2 van 3" in out["text"] and "geen verbinding" in out["text"] and not e.colours.view(cid)["ok"]
-    assert any(ev["t"] == "colour" and ev["what"] == "failed" and ev["failed"] == 1 for ev in e.log)
+def test_a_block_without_a_device_but_with_lamps_is_valid_and_keeps_its_colour(tmp_path):
+    b = sr.clean_block({"name": "Voortuin", "lamps": [T1, T2], "colour": "#336699"}, None, {}, lambda ref: None, {}, {}, "q1")
+    assert b["device"] == "" and b["lamps"] == [T1, T2] and b["colour"] == "#336699"
+    assert sr.clean_block({}, None, {}, lambda ref: None, {}, {}, "q2")["colour"] == "#ffffff" and sr.clean_block({}, None, {}, lambda ref: None, {}, {}, "q2")["lamps"] == []
+    st = sr.RuleStore(tmp_path / "r.json")
+    st.items["q1"] = b
+    st.next = 2
+    st.save()
+    assert sr.RuleStore(tmp_path / "r.json").items["q1"]["lamps"] == [T1, T2] and sr.RuleStore(tmp_path / "r.json").items["q1"]["colour"] == "#336699"
+    p = tmp_path / "kapot.json"
+    p.write_text(json.dumps({"next": 2, "blocks": {"q1": {"name": "X", "lamps": "ld", "colour": "rood", "inputs": [], "rules": []}}}), encoding="utf-8")
+    old = sr.RuleStore(p).items["q1"]
+    assert old["lamps"] == [] and old["colour"] == "#ffffff", "wat niet klopt valt weg, het blok blijft"
 
 
-def test_a_colour_without_lamps_or_with_nothing_to_send_with_says_so():
-    e, m, cid = engine([])
-    out = e.colours.apply(cid)
-    assert not out["ok"] and "geen lampen" in out["text"] and e.points.tuya.sent == []
-    e.points = None  # er is geen Tuya
-    m.set_colour(cid, targets=[T1])
-    assert "niet bereikbaar" in e.colours.apply(cid)["text"]
-    with pytest.raises(ModelError, match="onbekende"):
-        e.colours.apply("nope")
+def test_dropping_a_scene_keeps_the_colour_of_a_rule_that_has_one():
+    b = {"rules": [{"scene": "s1", "when": []}, {"scene": "s1", "colour": RED, "when": []}, {"scene": "s2", "when": []}]}
+    assert sr.drop_scene(b, "s1") and b["rules"] == [{"scene": None, "colour": RED, "when": []}, {"scene": "s2", "when": []}]
+    assert not sr.drop_scene(b, "s9")
 
 
-def test_the_state_of_a_removed_block_is_forgotten():
-    e, m, cid = engine([T1])
-    e.colours.apply(cid)
-    m.remove_colour(cid)
-    e.colours.view("anders")
-    assert cid not in e.colours.state
+# ------------------------------------------------------------ de regels sturen de lampen
+
+async def garden(tmp_path, monkeypatch, lamps=(T1, T2)):
+    """Een blok zonder ledstrip met twee lampen en een 0/1-ingang: aan is rood, uit (en niets anders) laat het zoals het was."""
+    r, hub, esp, did, clock = await env(tmp_path, monkeypatch)
+    tuya = lamps_of(r)
+    setter, src = switch(r)
+    bid = hub.scn.add_block({"name": "Voortuin", "lamps": list(lamps), "inputs": [{"name": "Avond", "kind": "bool", "ref": src}]})
+    hub.scn.update_block(bid, {"rules": [{"colour": RED, "when": [{"op": "on", "in": "i1"}]}, {"colour": BLUE, "when": [{"op": "off", "in": "i1"}]}]})
+    return r, hub, esp, did, clock, bid, tuya, setter
 
 
-def test_nothing_is_sent_when_the_add_on_starts_or_the_model_changes():
-    e, m, cid = engine([T1, T2])
-    m.set_colour(cid, color="#0000ff")
-    m.set_colour(cid, name="Anders")
-    e2 = Engine(KEY, m, lambda raw: None, clock=lambda: 1000.0)
-    e2.points = Points(Lamps())
-    assert e.points.tuya.sent == [] and e2.points.tuya.sent == [], "alleen op jouw bevel"
+def test_the_first_state_is_only_remembered_and_a_change_sends_the_colour(tmp_path, monkeypatch):
+    async def go():
+        r, hub, esp, did, clock, bid, tuya, setter = await garden(tmp_path, monkeypatch)
+        try:
+            setter(True)
+            hub.tick()
+            assert tuya.sent == [] and hub.scn.cmem[bid] == {"colour": RED}, "na een herstart zet niets zichzelf"
+            hub.tick()
+            hub.tick()
+            assert tuya.sent == [], "een ongewijzigde keuze stuurt niets"
+            setter(False)
+            hub.tick()
+            assert tuya.sent == [("ld", "24", BLUE), ("ld_2", "24", BLUE)]
+            v = hub.scn.rules_view()[0]
+            assert v["active_colour"] == BLUE and v["colour_status"] == {"text": "#0000ff gezet op 2 lampen", "ok": True}
+            assert any(e["t"] == "colour" and e["what"] == "set" and e["color"] == BLUE and e["how"] == "regels" for e in r.engine.log)
+            hub.tick()
+            assert len(tuya.sent) == 2
+        finally:
+            await shutdown(hub, esp)
+    asyncio.run(go())
+
+
+def test_changing_the_block_never_sets_a_lamp(tmp_path, monkeypatch):
+    async def go():
+        r, hub, esp, did, clock, bid, tuya, setter = await garden(tmp_path, monkeypatch)
+        try:
+            setter(True)
+            hub.tick()
+            hub.scn.update_block(bid, {"rules": [{"colour": BLUE, "when": [{"op": "on", "in": "i1"}]}]})
+            hub.tick()
+            hub.scn.update_block(bid, {"lamps": [T1]})
+            hub.tick()
+            assert tuya.sent == [] and hub.scn.cmem[bid] == {"colour": BLUE}, "een andere regel of lamp is een nieuwe eerste stand"
+        finally:
+            await shutdown(hub, esp)
+    asyncio.run(go())
+
+
+def test_when_no_rule_has_a_colour_the_lamps_stay_as_they_are(tmp_path, monkeypatch):
+    async def go():
+        r, hub, esp, did, clock, bid, tuya, setter = await garden(tmp_path, monkeypatch)
+        try:
+            hub.scn.update_block(bid, {"rules": [{"colour": RED, "when": [{"op": "on", "in": "i1"}]}]})
+            setter(True)
+            hub.tick()
+            setter(False)
+            hub.tick()
+            assert tuya.sent == [] and hub.scn.cmem[bid] == {"colour": None}
+            setter(True)
+            hub.tick()
+            assert tuya.sent == [("ld", "24", RED), ("ld_2", "24", RED)], "weer een regel met een kleur: dat is na een eerste stand gewoon een verandering"
+        finally:
+            await shutdown(hub, esp)
+    asyncio.run(go())
+
+
+def test_a_lamp_that_does_not_answer_is_retried_later_and_does_not_stop_the_others(tmp_path, monkeypatch):
+    async def go():
+        r, hub, esp, did, clock, bid, tuya, setter = await garden(tmp_path, monkeypatch, [T3, T1, T2])
+        try:
+            setter(True)
+            hub.tick()
+            setter(False)
+            hub.tick()
+            assert [t[0] for t in tuya.sent] == ["ld", "ld_2"], "de rest kreeg de kleur wel"
+            v = hub.scn.rules_view()[0]
+            assert not v["colour_status"]["ok"] and "2 van 3" in v["colour_status"]["text"]
+            assert any(e["t"] == "colour" and e["what"] == "failed" and e["failed"] == 1 for e in r.engine.log)
+            hub.tick()
+            assert len(tuya.sent) == 2, "pas na een minuut weer proberen"
+            clock.advance(61)
+            tuya.refuse.clear()
+            hub.tick()
+            assert [t[0] for t in tuya.sent[2:]] == ["kapot", "ld", "ld_2"], "alle lampen opnieuw: de volgorde van het blok"
+            assert hub.scn.rules_view()[0]["colour_status"]["ok"] and hub.scn.cmem[bid] == {"colour": BLUE}
+            n = len(tuya.sent)
+            hub.tick()
+            assert len(tuya.sent) == n, "gelukt: klaar"
+        finally:
+            await shutdown(hub, esp)
+    asyncio.run(go())
+
+
+def test_a_block_with_a_strip_and_lamps_drives_both(tmp_path, monkeypatch):
+    async def go():
+        r, hub, esp, did, clock = await env(tmp_path, monkeypatch)
+        try:
+            tuya = lamps_of(r)
+            a = hub.scn.add({"name": "Avond", "def": NIGHT})
+            setter, src = switch(r)
+            bid = hub.scn.add_block({"name": "Avond", "device": did, "lamps": [T1], "inputs": [{"name": "Aan", "kind": "bool", "ref": src}]})
+            hub.scn.update_block(bid, {"rules": [{"scene": a, "colour": GREEN, "when": [{"op": "on", "in": "i1"}]}]})
+            await fill(hub, did, esp)
+            hub.tick()
+            assert hub.scn.rmem[bid] == {"scene": None} and hub.scn.cmem[bid] == {"colour": None}
+            setter(True)
+            hub.tick()
+            await settle(hub, did)
+            assert calls(esp, "play") == [("play", {"slot": 1})] and tuya.sent == [("ld", "24", GREEN)], "de scène en de kleur samen"
+            setter(False)
+            hub.tick()
+            await settle(hub, did)
+            assert calls(esp, "stop") == [("stop", {"slot": 1})] and len(tuya.sent) == 1, "de strip stopt, de lamp houdt zijn kleur"
+        finally:
+            await shutdown(hub, esp)
+    asyncio.run(go())
+
+
+def test_a_block_with_nothing_to_drive_sleeps(tmp_path, monkeypatch):
+    async def go():
+        r, hub, esp, did, clock = await env(tmp_path, monkeypatch)
+        try:
+            setter, src = switch(r)
+            bid = hub.scn.add_block({"name": "Leeg", "inputs": [{"name": "Aan", "kind": "bool", "ref": src}]})
+            hub.scn.update_block(bid, {"rules": [{"colour": RED, "when": [{"op": "on", "in": "i1"}]}]})
+            setter(True)
+            hub.tick()
+            assert bid not in hub.scn.cmem and bid not in hub.scn.rmem and hub.scn.rules_view()[0]["active_rule"] is None
+        finally:
+            await shutdown(hub, esp)
+    asyncio.run(go())
+
+
+# ------------------------------------------------------------ de kleurkiezer
+
+def test_the_colour_picker_saves_the_colour_and_sets_the_lamps_at_once(tmp_path, monkeypatch):
+    async def go():
+        r, hub, esp, did, clock = await env(tmp_path, monkeypatch)
+        try:
+            tuya = lamps_of(r)
+            bid = hub.scn.add_block({"name": "Voortuin", "lamps": [T1, T2]})
+            out = hub.scn.apply_colour(bid, "#3366FF")
+            assert out == {"ok": True, "sent": 2, "failed": [], "text": "#3366ff gezet op 2 lampen"}
+            assert tuya.sent == [("ld", "24", "#3366ff"), ("ld_2", "24", "#3366ff")] and hub.scn.rules.items[bid]["colour"] == "#3366ff"
+            assert any(e["t"] == "colour" and e["how"] == "hand" for e in r.engine.log)
+            with pytest.raises(ModelError, match="#rrggbb"):
+                hub.scn.apply_colour(bid, "rood")
+            with pytest.raises(ModelError, match="onbekend"):
+                hub.scn.apply_colour("q99", RED)
+            assert hub.scn.rules.items[bid]["colour"] == "#3366ff"
+            hub.scn.update_block(bid, {"lamps": []})
+            assert "geen lampen" in hub.scn.apply_colour(bid, RED)["text"]
+        finally:
+            await shutdown(hub, esp)
+    asyncio.run(go())
+
+
+# ------------------------------------------------------------ de kleurblokken van 0.67
+
+def test_a_colour_block_from_0_67_becomes_a_scenes_block_on_the_same_place(tmp_path, monkeypatch):
+    async def go():
+        r, hub, esp, did, clock = await env(tmp_path, monkeypatch)
+        try:
+            m = r.model
+            m.load_dict({**m.to_dict(), "colours": {"voortuin": {"name": "Voortuin", "color": "#12AB34", "targets": [T1, T2]}, "stuk": {"name": "x", "color": "rood", "targets": []}},
+                         "schema": {"pages": [{"id": "tuin", "name": "Tuin"}], "blocks": {"u:voortuin": {"page": "tuin", "x": 10, "y": 20}}, "switches": {}, "names": {}}})
+            assert list(m.legacy_colours) == ["voortuin"], "een kapot blok valt weg, de rest blijft"
+            hub.scn._migrate_colours()
+            (bid, b), = [(k, v) for k, v in hub.scn.rules.items.items() if v["name"] == "Voortuin"]
+            assert b["lamps"] == [T1, T2] and b["colour"] == "#12ab34" and b["device"] == "" and b["rules"] == []
+            assert m.schema["blocks"] == {f"q:{bid}": {"page": "tuin", "x": 10, "y": 20}} and not m.legacy_colours and "colours" not in m.to_dict()
+            hub.scn._migrate_colours()
+            assert sum(1 for v in hub.scn.rules.items.values() if v["name"] == "Voortuin") == 1, "een tweede keer doet niets"
+            assert lamps_of(r).sent == [], "de omzetting zet nooit een lamp"
+        finally:
+            await shutdown(hub, esp)
+    asyncio.run(go())
+
+
+def test_with_too_many_blocks_the_old_colour_blocks_wait(tmp_path, monkeypatch):
+    async def go():
+        r, hub, esp, did, clock = await env(tmp_path, monkeypatch)
+        try:
+            for n in range(sr.MAX_BLOCKS):
+                hub.scn.add_block({"name": f"B{n}"})
+            r.model.load_dict({**r.model.to_dict(), "colours": {"voortuin": {"name": "Voortuin", "color": RED, "targets": [T1]}}})
+            hub.scn._migrate_colours()
+            assert list(r.model.legacy_colours) == ["voortuin"] and r.model.to_dict()["colours"]["voortuin"]["targets"] == [T1], "niets gaat verloren"
+        finally:
+            await shutdown(hub, esp)
+    asyncio.run(go())
 
 
 # ------------------------------------------------------------ het schema
 
-def test_the_block_shows_the_colour_and_where_it_goes():
-    e, m, cid = engine([T1, T2], "#336699")
-    snap = e.snapshot()
-    assert snap["colours"] == [{"id": cid, "name": "Voortuin", "color": "#336699", "targets": [T1, T2], "status": {"text": "nog niet toegepast", "ok": True}}]
-    view = schema.view(m, snap)
-    b = {x["key"]: x for x in view["blocks"]}[f"u:{cid}"]
-    assert (b["kind"], b["color"], b["rows"], b["ports"]) == ("colour", "#336699", 2, [])
-    assert b["labels"] == ["LD - WiFi · colour_data", "LD - WiFi 2 · colour_data"]
-    assert schema._height(b) == schema.HEAD + 2 * schema.ROW + schema.FOOT
-
-
-def test_a_colour_block_can_be_placed_on_a_page_and_is_laid_out_with_the_others():
-    e, m, cid = engine([T1])
-    m.set_schema({"pages": [{"id": "voortuin", "name": "Voortuin"}], "blocks": {}, "switches": {}, "names": {}})
-    schema.place(m, e.snapshot(), f"u:{cid}", "voortuin", 40, 60)
-    assert m.schema["blocks"][f"u:{cid}"] == {"page": "voortuin", "x": 40, "y": 60}
-    schema.place(m, e.snapshot(), f"u:{cid}", None)
-    assert f"u:{cid}" not in m.schema["blocks"]
-    res = schema.convert(m, e.snapshot, [])  # de automatische indeling zet het blok ook op een pagina
-    assert f"u:{cid}" in m.schema["blocks"] and res["placed"] >= 1
+def test_the_block_shows_the_lamps_the_colour_and_what_the_rules_choose(tmp_path, monkeypatch):
+    async def go():
+        r, hub, esp, did, clock, bid, tuya, setter = await garden(tmp_path, monkeypatch)
+        try:
+            hub.scn.update_block(bid, {"colour": "#336699"})
+            setter(True)
+            hub.tick()
+            b = next(x for x in schema.view(r.model, r.engine.snapshot())["blocks"] if x["key"] == f"q:{bid}")
+            assert b["kind"] == "scenes" and b["colour"] == "#336699" and b["active_colour"] == RED and b["rows"] == 2, "een ingang en de lampenrij: zonder ledstrip geen scène-rij"
+            assert b["labels"] == ["LD - WiFi · colour_data", "LD - WiFi 2 · colour_data"] and b["lamps"] == [T1, T2]
+            assert [x["colour"] for x in b["rules"]] == [RED, BLUE] and b["device"] == ""
+        finally:
+            await shutdown(hub, esp)
+    asyncio.run(go())
 
 
 # ------------------------------------------------------------ de web-API
 
-def test_the_api_creates_edits_applies_and_deletes_a_colour_block(tmp_path):
+def test_the_api_saves_lamps_and_rules_and_applies_a_colour(tmp_path, monkeypatch):
+    from tests.test_scenehub import Env
+
     async def go():
-        env = Env(tmp_path)
-        env.rig.engine.points = Points(Lamps())
-        env.rig.engine.tuya_view = env.rig.engine.points.tuya.status
-        env.rig.model.set_schema({"pages": [{"id": "voortuin", "name": "Voortuin"}], "blocks": {}, "switches": {}, "names": {}})
-        c = await env.client()
+        r, hub, esp, did, clock = await env(tmp_path, monkeypatch)
+        tuya = lamps_of(r)
+        c = await Env(tmp_path, hub, r).client()
         try:
-            r = await c.post("/api/colours", json={"name": "Voortuin", "page": "voortuin", "x": 30, "y": 50})
-            key = (await r.json())["key"]
-            assert r.status == 200 and key == "u:voortuin" and env.rig.model.schema["blocks"][key] == {"page": "voortuin", "x": 30, "y": 50}
-            r = await c.put("/api/colours/voortuin", json={"color": "#ff0000", "targets": [T1, T2]})
-            assert r.status == 200 and "result" not in await r.json() and env.rig.engine.points.tuya.sent == [], "bewaren is niet toepassen"
-            r = await c.put("/api/colours/voortuin", json={"color": "#0000ff", "apply": True})
-            body = await r.json()
-            assert r.status == 200 and body["result"]["ok"] and body["result"]["sent"] == 2
-            assert env.rig.engine.points.tuya.sent == [("ld", "24", "#0000ff"), ("ld_2", "24", "#0000ff")]
+            res = await c.post("/api/scenerules", json={"name": "Voortuin", "lamps": [T1, T2]})
+            bid = (await res.json())["id"]
+            assert res.status == 200
+            res = await c.put(f"/api/scenerules/{bid}", json={"colour": "#ff00ff"})
+            assert res.status == 200 and tuya.sent == [], "bewaren is niet toepassen"
+            res = await c.post(f"/api/scenerules/{bid}/colour", json={"color": "#0000ff"})
+            body = await res.json()
+            assert res.status == 200 and body["result"]["ok"] and body["result"]["sent"] == 2
+            assert tuya.sent == [("ld", "24", BLUE), ("ld_2", "24", BLUE)]
             st = await (await c.get("/api/state")).json()
-            assert st["colours"][0]["color"] == "#0000ff" and st["colours"][0]["status"]["ok"]
-            assert any(b["key"] == key and b["kind"] == "colour" for b in st["schema"]["blocks"])
-            r = await c.put("/api/colours/voortuin", json={"color": "rood"})
-            assert r.status == 400 and "#rrggbb" in (await r.text())
-            assert (await c.put("/api/colours/nope", json={"color": "#000000"})).status == 400
-            assert (await c.delete("/api/colours/voortuin")).status == 200
-            assert (await c.delete("/api/colours/voortuin")).status == 404
-            assert key not in env.rig.model.schema["blocks"]
+            assert st["scenerules"][0]["colour"] == BLUE and st["scenerules"][0]["colour_status"]["ok"]
+            res = await c.post(f"/api/scenerules/{bid}/colour", json={"color": "rood"})
+            assert res.status == 400 and "#rrggbb" in await res.text()
+            assert (await c.post("/api/scenerules/q99/colour", json={"color": RED})).status == 400
+            assert (await c.put("/api/colours/voortuin", json={"color": RED})).status in (404, 405), "het aparte kleurblok bestaat niet meer"
         finally:
             await c.close()
-    run(go())
+            await shutdown(hub, esp)
+    asyncio.run(go())

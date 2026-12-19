@@ -29,6 +29,7 @@ from datetime import datetime, timedelta
 from functools import lru_cache
 from pathlib import Path
 
+from . import colours
 from . import scenerules as sr
 from . import scenes as sc
 from .logic import BOOL, TIME
@@ -51,6 +52,7 @@ MAX_TRIES = 5  # pogingen per opdracht bij een netwerkfout (tellen alleen terwij
 MAX_QUEUE = 20
 KEEP_MIN = 600.0  # s: een scène zonder einde die korter speelde en dan verdween, is met de hand gestopt (niet door het plafond van het apparaat): niet herstarten
 KEEP_GAP = 30.0  # s tussen twee herstarts van dezelfde scène
+COLOUR_RETRY = 60.0  # s: een kleur die een lamp niet kreeg (offline), opnieuw proberen zolang de regel klopt
 STORE_GAP = 600.0  # s: dezelfde (slot, hash) hoogstens zo vaak schrijven (een apparaat dat de hash niet aanneemt veroorzaakt zo geen lus)
 STORE_HOUR = 6  # schrijfacties (store, wissen) per uur per apparaat
 SCHED_HOUR = 6  # idem voor `schedule`
@@ -317,6 +319,9 @@ class SceneHub:
         self.locks: dict[str, asyncio.Lock] = {}  # een verzender per apparaat
         self.rmem: dict[str, dict] = {}  # blok -> {"scene": de scène die de regels de vorige ronde kozen}; ontbreekt = nog geen eerste stand
         self.rnote: dict[str, dict] = {}  # blok -> {"idx": regel die nu klopt, "unsure": bool}, voor de pagina
+        self.cmem: dict[str, dict] = {}  # blok -> {"colour": de kleur die de regels de vorige ronde kozen (of None)}; ontbreekt = nog geen eerste stand
+        self.cnote: dict[str, dict] = {}  # blok -> {"text", "ok"}: wat er bij het laatste toepassen van een kleur gebeurde, voor de pagina
+        self.cwait: dict[str, float] = {}  # blok -> tot wanneer (mono) een mislukte kleur niet opnieuw geprobeerd wordt
         self.keep: dict[str, dict] = {}  # blok -> {"seen": sinds wanneer we de scène zagen spelen, "started": wanneer wij hem startten, "last": laatste herstart}; zie _keep_alive
         self._prune()
 
@@ -326,15 +331,15 @@ class SceneHub:
         """Na het laden: een selectie van een scène die niet meer bestaat verdwijnt, ingangen `scene:<id>` van voor 0.45 worden een regelblok en een regel met een
         scène die niet meer bestaat of een apparaat dat weg is, valt weg."""
         dirty = self._migrate()
+        self._migrate_colours()
         for dev in self.hub.devices.values():
             for sid in [s for s in dev["scn"]["sel"] if s not in self.lib.items]:
                 self._unselect(dev, sid)
                 dirty = True
         changed = False
         for bid, b in self.rules.items.items():
-            keep = [r for r in b["rules"] if r["scene"] in self.lib.items]
-            if len(keep) != len(b["rules"]):
-                b["rules"], changed = keep, True
+            for sid in {r["scene"] for r in b["rules"] if r["scene"] is not None and r["scene"] not in self.lib.items}:
+                changed = sr.drop_scene(b, sid) or changed
             if b["device"] and (b["device"] not in self.hub.devices or self.hub.devices[b["device"]]["driver"] != "huisdev"):
                 b["device"], changed = "", True
         if changed:
@@ -344,6 +349,28 @@ class SceneHub:
                 dirty = self._apply_sel(did) or dirty
         if dirty:
             self.hub._save()
+
+    def _migrate_colours(self) -> None:
+        """De kleurblokken van 0.67 (`u:<id>`, een kleur en lampen) zijn sinds 0.68 een blok Scènes zonder ledstrip: dezelfde lampen, dezelfde kleur en dezelfde plek op de
+        pagina. Zijn er al te veel blokken Scènes, dan blijft de rest in het model staan tot er plek is: er gaat niets verloren."""
+        m = getattr(self.hub.engine, "model", None)
+        if m is None or not m.legacy_colours:
+            return
+        placed, left = dict(m.schema["blocks"]), {}
+        for cid, c in m.legacy_colours.items():
+            if len(self.rules.items) >= sr.MAX_BLOCKS:
+                left[cid] = c
+                continue
+            bid = f"q{self.rules.next}"
+            self.rules.next += 1
+            self.rules.items[bid] = {"name": c["name"][:sr.MAX_NAME], "device": "", "inputs": [], "inext": 1, "rules": [], "lamps": c["targets"], "colour": c["color"]}
+            pos = placed.pop(f"u:{cid}", None)
+            if pos:
+                placed[f"q:{bid}"] = pos
+            log.info("kleurblok %s is een blok Scènes geworden (%d lampen)", c["name"], len(c["targets"]))
+        self.rules.save()
+        m.legacy_colours = left
+        m.set_schema({**m.schema, "blocks": placed})
 
     def _migrate(self) -> bool:
         """Voor 0.45 had elke scène een ingang `scene:<id>` op het apparaatblok. Die worden een blok Scènes met per ingang een 0/1-ingang en een regel `ingang = 1`:
@@ -445,10 +472,8 @@ class SceneHub:
             return False
         hub = self.hub
         touched = []
-        for bid, b in self.rules.items.items():  # de regels met deze scène vallen weg
-            keep = [r for r in b["rules"] if r["scene"] != sid]
-            if len(keep) != len(b["rules"]):
-                b["rules"] = keep
+        for bid, b in self.rules.items.items():  # de regels met deze scène vallen weg (een regel met ook een kleur houdt de kleur)
+            if sr.drop_scene(b, sid):
                 touched.append(b["device"])
         if touched:
             self.rules.save()
@@ -614,7 +639,11 @@ class SceneHub:
     def _block_changed(self, bid: str, old_device: str | None = None) -> None:
         self.rules.save()
         self.rmem.pop(bid, None)  # de regels zijn anders: de eerstvolgende stand wordt weer alleen onthouden
+        self.cmem.pop(bid, None)  # ook voor de kleur: een andere regel of lamp zet nooit zelf iets
+        self.cwait.pop(bid, None)
         self.rnote.pop(bid, None)
+        if bid not in self.rules.items:
+            self.cnote.pop(bid, None)
         hub = self.hub
         for did in {old_device, self.rules.items[bid]["device"] if bid in self.rules.items else None}:
             if did and did in hub.devices:
@@ -690,38 +719,88 @@ class SceneHub:
             self.hub._poke()
 
     def tick_rules(self) -> None:
-        """Elke ronde: de scène die de regels nu kiezen. De eerste stand (na een herstart of na onbekend) wordt alleen onthouden. Een andere scène dan de vorige start
-        meteen (en vervangt wat speelde); kiezen de regels niets meer, dan stopt de vorige alleen met `release` stop. Weet een ingang niets en klopt er geen regel,
-        dan blijft alles zoals het was."""
+        """Elke ronde: de scène en de kleur die de regels nu kiezen. De eerste stand (na een herstart, een wijziging van het blok of na onbekend) wordt alleen onthouden.
+        Een andere scène dan de vorige start meteen (en vervangt wat speelde); kiezen de regels niets meer, dan stopt de vorige alleen met `release` stop. Een andere
+        kleur dan de vorige gaat naar de lampen; kiezen de regels geen kleur, dan blijven de lampen zoals ze zijn. Weet een ingang niets en klopt er geen regel, dan blijft
+        alles zoals het was. De strip en de lampen zijn los van elkaar: een blok kan er een van de twee hebben, of allebei."""
         for bid, b in self.rules.items.items():
             did = b["device"]
             dev = self.hub.devices.get(did) if did else None
-            if not dev or not dev["scn"]["cap"]:
-                self.rmem.pop(bid, None)  # slapend: geen apparaat of geen scènes (meer)
+            strip, lamps = bool(dev and dev["scn"]["cap"]), bool(b.get("lamps"))
+            if not strip and not lamps:
+                self.rmem.pop(bid, None)  # slapend: geen apparaat met scènes (meer) en geen lampen
+                self.cmem.pop(bid, None)
                 self.rnote[bid] = {"idx": None, "unsure": False}
                 continue
             idx, unsure = self.pick(bid)
             self.rnote[bid] = {"idx": idx, "unsure": unsure}
-            sid = b["rules"][idx]["scene"] if idx is not None else None
-            if sid is None and unsure:
+            rule = b["rules"][idx] if idx is not None else None
+            if rule is None and unsure:
                 self.rmem.pop(bid, None)
+                self.cmem.pop(bid, None)
                 continue
-            mem = self.rmem.get(bid)
-            self.rmem[bid] = {"scene": sid}
-            if mem is None:
-                self.keep.pop(bid, None)
-                continue
-            if mem["scene"] == sid:
-                if sid is not None:
-                    self._keep_alive(did, bid, sid)
-                continue
+            if lamps:
+                self._tick_colour(bid, b, rule.get("colour") if rule else None)
+            else:
+                self.cmem.pop(bid, None)
+            if strip:
+                self._tick_strip(bid, b, did, rule["scene"] if rule else None)
+            else:
+                self.rmem.pop(bid, None)
+
+    def _tick_strip(self, bid: str, b: dict, did: str, sid: str | None) -> None:
+        mem = self.rmem.get(bid)
+        self.rmem[bid] = {"scene": sid}
+        if mem is None:
             self.keep.pop(bid, None)
-            log.info("%s: de regels kiezen nu %s (was %s)", b["name"], self.lib.name(sid) if sid else "niets", self.lib.name(mem["scene"]) if mem["scene"] else "niets")
+            return
+        if mem["scene"] == sid:
             if sid is not None:
-                self.keep[bid] = {"seen": None, "started": self.mono(), "last": -1e9}
-                self._enqueue(did, "start", sid)
-            elif mem["scene"] in self.lib.items and self.lib.items[mem["scene"]]["release"] == "stop":
-                self._enqueue(did, "stop", mem["scene"])
+                self._keep_alive(did, bid, sid)
+            return
+        self.keep.pop(bid, None)
+        log.info("%s: de regels kiezen nu %s (was %s)", b["name"], self.lib.name(sid) if sid else "niets", self.lib.name(mem["scene"]) if mem["scene"] else "niets")
+        if sid is not None:
+            self.keep[bid] = {"seen": None, "started": self.mono(), "last": -1e9}
+            self._enqueue(did, "start", sid)
+        elif mem["scene"] in self.lib.items and self.lib.items[mem["scene"]]["release"] == "stop":
+            self._enqueue(did, "stop", mem["scene"])
+
+    def _tick_colour(self, bid: str, b: dict, colour: str | None) -> None:
+        """De kleur van de regel die nu klopt, of None (geen regel, of een regel met alleen een scène). Pas bij een andere kleur dan de vorige ronde gaat er iets naar de
+        lampen. Mislukt dat (een lamp offline), dan blijft het verschil bestaan en proberen we het opnieuw na COLOUR_RETRY seconden: de regel klopt nog steeds."""
+        mem = self.cmem.get(bid)
+        if mem is None or colour is None:
+            self.cmem[bid] = {"colour": colour}
+            self.cwait.pop(bid, None)
+            return
+        if mem["colour"] == colour or self.cwait.get(bid, 0) > self.mono():
+            return
+        res = self._push_colour(bid, b, colour, "regels")
+        if res["ok"]:
+            self.cmem[bid] = {"colour": colour}
+            self.cwait.pop(bid, None)
+        else:
+            self.cwait[bid] = self.mono() + COLOUR_RETRY
+
+    def _push_colour(self, bid: str, b: dict, colour: str, how: str) -> dict:
+        res = colours.push(getattr(self.hub.engine, "points", None), b["lamps"], colour)
+        prev = self.cnote.get(bid)
+        self.cnote[bid] = {"text": res["text"], "ok": res["ok"]}
+        if not prev or prev["text"] != res["text"] or how == "hand":  # een lamp die blijft weigeren vult het logboek niet elke minuut
+            log.info("%s: %s", b["name"], res["text"])
+            self.hub.engine._emit("colour", what="set" if res["ok"] else "failed", block=bid, name=b["name"], color=colour, sent=res["sent"], failed=len(res["failed"]), how=how)
+        self.hub._poke()
+        return res
+
+    def apply_colour(self, bid: str, colour) -> dict:
+        """De kleurkiezer van het blok: de kleur wordt bewaard en gaat meteen naar de lampen. Raakt de regels en hun geheugen niet."""
+        b = self.rules.items.get(bid)
+        if b is None:
+            raise ModelError("onbekend blok Scènes")
+        b["colour"] = colours.clean_colour(colour)
+        self.rules.save()
+        return self._push_colour(bid, b, b["colour"], "hand")
 
     def _unbounded(self, sid: str) -> bool:
         """Een scène zonder eigen einde (een nachtlamp, een lus): het apparaat kapt die zelf af na zijn plafond (de kidswekker: `hold_min`, standaard 60 minuten)."""
@@ -1340,10 +1419,12 @@ class SceneHub:
             note = self.rnote.get(bid) or {"idx": None, "unsure": False}
             dev = self.hub.devices.get(b["device"]) if b["device"] else None
             ins = [{**i, "value": self._read(i["ref"])} for i in b["inputs"]]
-            rules = [{"scene": r["scene"], "scene_name": self.lib.name(r["scene"]), "when": r["when"], "text": [sr.condition_text(c, names) for c in r["when"]], "on": note["idx"] == n}
-                     for n, r in enumerate(b["rules"])]
+            rules = [{"scene": r["scene"], "scene_name": self.lib.name(r["scene"]) if r["scene"] else "", "colour": r.get("colour"), "when": r["when"],
+                      "text": [sr.condition_text(c, names) for c in r["when"]], "on": note["idx"] == n} for n, r in enumerate(b["rules"])]
             idx = note["idx"]
             out.append({"id": bid, "name": b["name"], "device": b["device"], "device_name": dev["name"] if dev else "", "online": bool(dev and b["device"] in self.hub.online),
                         "ready": bool(dev and dev["scn"]["cap"]), "inputs": ins, "rules": rules, "inext": b["inext"], "active": b["rules"][idx]["scene"] if idx is not None else None,
-                        "active_rule": idx, "unsure": note["unsure"]})
+                        "active_rule": idx, "unsure": note["unsure"],
+                        "active_colour": b["rules"][idx].get("colour") if idx is not None else None, "lamps": b["lamps"], "colour": b["colour"],
+                        "colour_status": self.cnote.get(bid) or {"text": "nog niet toegepast", "ok": True}})
         return out

@@ -10,6 +10,7 @@
   POST   /api/scenerules                   {name?, device?, inputs?, rules?} -> {ok, id}
   PUT    /api/scenerules/<id>              {name?, device?, inputs?, refs?, rules?}: een lijst wordt helemaal vervangen; `refs` {ingang: bron} wijzigt alleen bronnen
   DELETE /api/scenerules/<id>              het blok weg; de scènes van het apparaat verdwijnen van zijn slots
+  POST   /api/scenerules/<id>/colour       {color: "#rrggbb"}: bewaart de kleur van het blok en zet haar meteen op de lampen -> {ok, result: {ok, sent, failed, text}}
   POST   /api/espdev/<did>/scene/play      {id} of {slot}
   POST   /api/espdev/<did>/scene/stop      {} of {slot} of {id}
   POST   /api/espdev/<did>/scene/seek      {def | id | slot, t_ms}: de strip toont het beeld op t_ms en houdt het vast (HUISDEV 1.2; samengevoegd, het nieuwste wint)
@@ -67,6 +68,10 @@ def add_routes(router, ctx_key, body) -> None:
         ok = hub(request).delete_block(request.match_info["bid"])
         return web.json_response({"ok": ok}, status=200 if ok else 404)
 
+    async def rules_colour(request: web.Request) -> web.Response:
+        b = await body(request)
+        return web.json_response({"ok": True, "result": hub(request).apply_colour(request.match_info["bid"], b.get("color"))})
+
     async def play(request: web.Request) -> web.Response:
         return web.json_response(await hub(request).play(request.match_info["did"], await body(request)))
 
@@ -89,6 +94,7 @@ def add_routes(router, ctx_key, body) -> None:
     router.add_post("/api/scenerules", rules_post)
     router.add_put("/api/scenerules/{bid}", rules_put)
     router.add_delete("/api/scenerules/{bid}", rules_delete)
+    router.add_post("/api/scenerules/{bid}/colour", rules_colour)
     router.add_post("/api/espdev/{did}/scene/play", play)
     router.add_post("/api/espdev/{did}/scene/stop", stop)
     router.add_post("/api/espdev/{did}/scene/seek", seek)

@@ -82,7 +82,7 @@ const MENU_ICON = {
   lamp: 'lamp', switch: 'switch', panel: 'panel', screen: 'screen', tuya: 'tuya', airco: 'airco', lg: 'tv', charge: 'charge', solar: 'solar',
   timer: 'timer', sunrise: 'sunrise', sunset: 'sunset', time: 'time', number: 'number', select: 'select', dp: 'dp', add: 'add', sub: 'sub',
   between: 'between', after: 'after', before: 'before', above: 'above', below: 'below', and: 'and', or: 'or',
-  sprinkler: 'sprinkler', action: 'action', colour: 'scenes', scenes: 'scenes',
+  sprinkler: 'sprinkler', action: 'action', scenes: 'scenes',
   'card-grid': 'cards', 'card-charger': 'charge', 'card-saver': 'moon', 'card-airco': 'airco', 'card-power': 'energy', 'card-qr': 'qr',
 };
 

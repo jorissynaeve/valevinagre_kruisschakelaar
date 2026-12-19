@@ -304,41 +304,22 @@ def _check_actions(actions: dict[str, dict], modules: dict[str, dict], timers: d
             raise ModelError(f"routine {a['name']}: de ingang verwacht een 0 of 1, of een getal")
 
 
-MAX_COLOURS = 40
-MAX_COLOUR_TARGETS = 16
 COLOUR_RGB_RE = re.compile(r"^#[0-9a-fA-F]{6}$")
 
 
-def _colour(cid, v) -> dict:
-    """Kleur (RGB): een kleur en de lampen (Tuya-toestel + kleurdatapunt) waar ze naartoe gaat (zie colours.py). Instellen gebeurt alleen op jouw bevel."""
-    if not isinstance(cid, str) or not GROUP_ID_RE.match(cid) or not isinstance(v, dict):
-        raise ModelError(f"kleur: ongeldig id {cid!r}")
-    rgb = v.get("color", "#ffffff")
-    if not isinstance(rgb, str) or not COLOUR_RGB_RE.match(rgb):
-        raise ModelError("kleur: een kleur is #rrggbb")
-    raw = v.get("targets") or []
-    if not isinstance(raw, list) or len(raw) > MAX_COLOUR_TARGETS:
-        raise ModelError(f"kleur: maximaal {MAX_COLOUR_TARGETS} lampen")
-    targets, seen = [], set()
-    for t in raw:
-        if not isinstance(t, dict):
-            raise ModelError("kleur: een lamp is een toestel en een datapunt")
-        device, dp = _device_ref(t.get("device")), _dp(t.get("dp"))
-        if not device or not dp:
-            raise ModelError("kleur: kies bij elke lamp een toestel en een datapunt")
-        if (device, dp) in seen:
-            raise ModelError("kleur: dezelfde lamp staat er al")
-        seen.add((device, dp))
-        targets.append({"device": device, "dp": dp})
-    return {"name": _name(v.get("name"), "kleur.name") or cid, "color": rgb.lower(), "targets": targets}
-
-
-def _colours(raw) -> dict[str, dict]:
-    if raw in (None, {}):
-        return {}
-    if not isinstance(raw, dict) or len(raw) > MAX_COLOURS:
-        raise ModelError(f"kleuren: maximaal {MAX_COLOURS}")
-    return {k: _colour(k, v) for k, v in raw.items()}
+def _legacy_colours(raw) -> dict[str, dict]:
+    """De kleurblokken van 0.67 (blok `u:<id>`): een kleur en lampen. Sinds 0.68 is dat een blok Scènes; scenehub.py zet ze bij het opstarten om en wist ze hier.
+    Wat niet klopt valt weg: dit hoeft het opstarten nooit te breken."""
+    out: dict[str, dict] = {}
+    for cid, v in (raw.items() if isinstance(raw, dict) else []):
+        try:
+            if not isinstance(cid, str) or not GROUP_ID_RE.match(cid) or not isinstance(v, dict) or not COLOUR_RGB_RE.match(str(v.get("color", ""))):
+                raise ModelError("ongeldig")
+            targets = [{"device": _device_ref(t.get("device")), "dp": _dp(t.get("dp"))} for t in (v.get("targets") or []) if isinstance(t, dict)]
+            out[cid] = {"name": _name(v.get("name"), "kleur.name") or cid, "color": v["color"].lower(), "targets": [t for t in targets if t["device"] and t["dp"]]}
+        except ModelError:
+            log.warning("kleurblok %r uit 0.67 is niet te lezen en valt weg", cid)
+    return out
 
 
 def _modules(raw) -> dict[str, dict]:
@@ -1015,7 +996,7 @@ class Model:
         self.panels: dict[str, dict] = {}  # NSPanels: id -> {name, host, cards, locale, timeout, bright, dim, notes}
         self.cards: dict[str, dict] = {}  # kaarten voor de NSPanels: id -> {type, name, ...} (zie cards.py)
         self.actions: dict[str, dict] = {}  # Tuya instellen: id -> {name, enabled, device, dp, on_value, off_value, interval, inputs}
-        self.colours: dict[str, dict] = {}  # Kleur (RGB): id -> {name, color, targets: [{device, dp}]}
+        self.legacy_colours: dict[str, dict] = {}  # kleurblokken van 0.67 die nog omgezet moeten worden naar een blok Scènes (scenehub.py)
         self.screens: dict[str, dict] = {}  # schermen met openHASP: id -> {name, plate, timeout, cards, locale}
         self.rev = 0
         self._listeners: list[Callable[[], None]] = []
@@ -1073,8 +1054,8 @@ class Model:
             d["cards"] = self.cards
         if self.actions:
             d["actions"] = self.actions
-        if self.colours:
-            d["colours"] = self.colours
+        if self.legacy_colours:  # alleen zolang de omzetting niet gelukt is: zo gaat er niets verloren
+            d["colours"] = self.legacy_colours
         if self.screens:
             d["screens"] = self.screens
         if self.schema["pages"] or self.schema["switches"] or self.schema["names"]:
@@ -1122,7 +1103,7 @@ class Model:
         panels, cards, old_yaml = _panels(d.get("panels"), _load_cards(d.get("cards")))
         screens, cards, old_pages = _screens(d.get("screens"), cards)
         actions = _actions(d.get("actions"))
-        colours = _colours(d.get("colours"))
+        colours = _legacy_colours(d.get("colours"))
         if save:  # bij het opstarten nooit weigeren, bij een import wel
             _conflicts(groups, virtual, sprinklers)
             _check_modules(modules, timers)
@@ -1143,7 +1124,7 @@ class Model:
                     c["items"] = [it for it in c["items"] if not (it["ref"] or "").startswith("c:") or (it["ref"][2:] in cards and cards[it["ref"][2:]]["type"] != "saver")]
         self.nodes, self.lights, self.follow, self.virtual, self.plan, self.groups, self.schema, self.timers = nodes, lights, follow, virtual, plan, groups, schema, timers
         self.modules, self.sprinklers, self.panels, self.cards, self.screens, self.actions = modules, sprinklers, panels, cards, screens, actions
-        self.colours = colours
+        self.legacy_colours = colours
         if old_yaml:
             self._keep_yaml(old_yaml)
             for pid in old_yaml:
@@ -1409,38 +1390,6 @@ class Model:
             return False
         self.actions = {k: v for k, v in self.actions.items() if k != aid}
         self.schema = {**self.schema, "blocks": {k: v for k, v in self.schema["blocks"].items() if k != f"a:{aid}"}}
-        self._changed()
-        return True
-
-    def add_colour(self, name=None) -> str:
-        """Een nieuw kleurblok stelt niets in: de kleur gaat pas naar de lampen als jij ze kiest en toepast."""
-        if len(self.colours) >= MAX_COLOURS:
-            raise ModelError(f"kleuren: maximaal {MAX_COLOURS}")
-        base = _name(name, "name") or "Kleur"
-        slug = re.sub(r"[^a-z0-9_]+", "_", base.lower()).strip("_")[:70] or "kleur"
-        cid, label, n = slug, base, 2
-        while cid in self.colours:
-            cid, label, n = f"{slug}_{n}", f"{base} {n}", n + 1
-        self.colours = {**self.colours, cid: _colour(cid, {"name": label})}
-        self._changed()
-        return cid
-
-    def set_colour(self, cid: str, **fields) -> None:
-        """Alleen wat je meegeeft verandert."""
-        old = self.colours.get(cid)
-        if old is None:
-            raise ModelError("onbekende kleur")
-        unknown = set(fields) - {"name", "color", "targets"}
-        if unknown:
-            raise ModelError(f"kleur: onbekend veld {sorted(unknown)[0]}")
-        self.colours = {**self.colours, cid: _colour(cid, {**old, **fields})}
-        self._changed()
-
-    def remove_colour(self, cid: str) -> bool:
-        if cid not in self.colours:
-            return False
-        self.colours = {k: v for k, v in self.colours.items() if k != cid}
-        self.schema = {**self.schema, "blocks": {k: v for k, v in self.schema["blocks"].items() if k != f"u:{cid}"}}
         self._changed()
         return True
 

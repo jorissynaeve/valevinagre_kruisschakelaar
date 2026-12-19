@@ -302,7 +302,7 @@ const SCQ_OPS = [['on', 'is 1'], ['off', 'is 0'], ['between', 'tijd tussen'], ['
 const SCQ_NEED = { on: ['in:bool'], off: ['in:bool'], after: ['in:time'], before: ['in:time'], between: ['from:time', 'to:time'], wake: ['in:any'] };
 
 const scqBlock = () => { const b = SC.sel && scBlock(SC.sel); return b && b.kind === 'scenes' ? b : null; };
-const scqRules = (b) => b.rules.map((r) => ({ scene: r.scene, when: r.when.map((c) => ({ ...c })) }));
+const scqRules = (b) => b.rules.map((r) => ({ scene: r.scene || null, ...(r.colour ? { colour: r.colour } : {}), when: r.when.map((c) => ({ ...c })) }));
 const scqInputs = (b) => b.defs.map((i) => ({ id: i.id, name: i.name, kind: i.kind, ref: i.ref }));
 
 function scqSave(b, patch) { // elke wijziging gaat meteen naar de server; een weigering komt als melding en de zijbalk toont weer wat er echt staat
@@ -335,12 +335,28 @@ function scqCond(b, r, n, c, k) { // een voorwaarde als regel met keuzelijsten
 
 function scqRule(b, r, n) {
   const sceneOpt = SCN.lib.map((s) => `<option value="${esc(s.id)}" ${s.id === r.scene ? 'selected' : ''}>${esc(s.name)}</option>`).join('');
-  const missing = SCN.lib.some((s) => s.id === r.scene) ? '' : `<option value="${esc(r.scene)}" selected>${esc(r.scene_name)}</option>`;
+  const missing = !r.scene || SCN.lib.some((s) => s.id === r.scene) ? '' : `<option value="${esc(r.scene)}" selected>${esc(r.scene_name)}</option>`;
   const on = b.rules[n] && b.rules[n].on;
-  return `<div class="qrule ${on ? 'qon' : ''}"><div class="row"><b>${n + 1}.</b> dan scène <select data-qr="${n}" data-qf="scene">${missing}${sceneOpt}</select>${on ? '<span class="badge ok">klopt nu</span>' : ''}
+  const lamps = (b.lamps || []).length > 0;
+  const colour = lamps || r.colour ? `<div class="row"><label class="chk"><input type="checkbox" data-qr="${n}" data-qf="usecolour" ${r.colour ? 'checked' : ''}> kleur</label>${r.colour ? `<input type="color" data-qr="${n}" data-qf="colour" value="${esc(r.colour)}"${lamps ? '' : ' disabled'}>${lamps ? '' : '<span class="sub">het blok heeft geen lampen</span>'}` : ''}</div>` : '';
+  return `<div class="qrule ${on ? 'qon' : ''}"><div class="row"><b>${n + 1}.</b> dan scène <select data-qr="${n}" data-qf="scene"><option value="" ${r.scene ? '' : 'selected'}>geen scène</option>${missing}${sceneOpt}</select>${on ? '<span class="badge ok">klopt nu</span>' : ''}
       <span class="scnbtns"><button class="btn small" type="button" data-sc="qup" data-r="${n}" ${n ? '' : 'disabled'} title="Eerder">↑</button><button class="btn small" type="button" data-sc="qdown" data-r="${n}" ${n < b.rules.length - 1 ? '' : 'disabled'} title="Later">↓</button><button class="btn small danger" type="button" data-sc="qdelrule" data-r="${n}" title="Regel weghalen">✕</button></span></div>
-    <div class="sub">als</div>${r.when.map((c, k) => scqCond(b, r, n, c, k)).join('')}
+    ${colour}<div class="sub">als</div>${r.when.map((c, k) => scqCond(b, r, n, c, k)).join('')}
     <div class="row"><button class="btn small" type="button" data-sc="qaddcond" data-r="${n}">+ voorwaarde</button></div></div>`;
+}
+
+function scqLamps(b) { // de Tuya-lampen met een kleurdatapunt van dit blok, de kleurkiezer en wat er bij het laatste zetten gebeurde
+  const lamps = b.lamps || [], st = b.colour_status || { ok: true, text: '' };
+  const free = scDevices(SC_HERE).all.flatMap((d) => d.points.filter((p) => p.colour_rw).map((p) => ({ dev: d.value, dp: String(p.dp), label: `${d.label} · ${p.name}` })))
+    .filter((x) => !lamps.some((t) => t.device === x.dev && String(t.dp) === x.dp));
+  const rows = lamps.map((t, i) => `<div class="row sp"><span>${esc(b.labels[i])}</span><button class="btn small danger" type="button" data-sc="qlamprm" data-i="${i}" title="Lamp weghalen">✕</button></div>`).join('');
+  return `<h2>Lampen (kleur)</h2>
+    <div class="sub">Tuya-lampen met een kleurdatapunt, hier of bij een andere installatie. Een regel met een kleur zet ze op die kleur zodra die regel gaat kloppen; na een herstart of een wijziging van het blok zet het nooit zelf iets. De lamp gaat in kleurmodus maar niet aan: een lamp die uit staat blijft uit.</div>
+    ${rows || '<div class="sub">Nog geen lampen gekozen.</div>'}
+    <select data-qcol="add"><option value="">+ lamp toevoegen…</option>${free.map((x) => `<option value="${esc(`${x.dev}|${x.dp}`)}">${esc(x.label)}</option>`).join('')}</select>
+    ${free.length || lamps.length ? '' : '<div class="sub">Geen Tuya-lamp met een kleurdatapunt gevonden. Een lamp staat hier zodra hij verbonden is en een beschrijfbaar <code>colour_data</code> meldt.</div>'}
+    ${lamps.length ? `<label>Kleur nu (kies: gaat meteen naar de lampen)</label><input type="color" data-qcol="colour" value="${esc(b.colour)}">
+    <div class="row" style="margin-top:4px"><span class="badge ${st.ok ? '' : 'bad'}">${esc(st.text)}</span><button class="btn small" type="button" data-sc="qlampapply" title="Dezelfde kleur nog eens naar alle lampen">Opnieuw toepassen</button></div>` : ''}`;
 }
 
 function scScenesPanel(b, props) {
@@ -348,7 +364,7 @@ function scScenesPanel(b, props) {
   const dev = scBlocks().find((x) => x.kind === 'espdev' && x.id === b.device) || null;
   const taken = new Set(scBlocks().filter((x) => x.kind === 'scenes' && x.key !== b.key).map((x) => x.device));
   const devs = scBlocks().filter((x) => x.kind === 'espdev' && x.driver === 'huisdev' && x.scn && (x.scn.cap || x.id === b.device));
-  const devSel = `<label>Ledstrip (apparaat met scènes)</label><select data-qdev="1"><option value="">geen apparaat</option>${devs.map((x) => `<option value="${esc(x.id)}" ${x.id === b.device ? 'selected' : ''} ${taken.has(x.id) ? 'disabled' : ''}>${esc(x.name)}${taken.has(x.id) ? ' (heeft al een blok)' : ''}${x.scn.cap ? '' : ' (meldt geen scènes)'}</option>`).join('')}</select>`;
+  const devSel = `<label>Ledstrip (apparaat met scènes, mag leeg blijven)</label><select data-qdev="1"><option value="">geen ledstrip</option>${devs.map((x) => `<option value="${esc(x.id)}" ${x.id === b.device ? 'selected' : ''} ${taken.has(x.id) ? 'disabled' : ''}>${esc(x.name)}${taken.has(x.id) ? ' (heeft al een blok)' : ''}${x.scn.cap ? '' : ' (meldt geen scènes)'}</option>`).join('')}</select>`;
   const ins = b.defs.map((i, k) => {
     const list = scqSources(i.kind), cur = i.ref && !list.some((x) => x.key === i.ref) ? scSrc(i.ref) : null;
     const all = cur ? [{ ...cur, key: i.ref }, ...list] : list;
@@ -357,14 +373,18 @@ function scScenesPanel(b, props) {
       <select data-qin="ref" data-i="${k}"><option value="">niet aangesloten</option>${all.map((x) => `<option value="${esc(x.key)}" ${x.key === i.ref ? 'selected' : ''}>${esc(x.name)} (nu ${esc(x.out)})</option>`).join('')}</select>
       <button class="btn small danger" type="button" data-sc="qdelin" data-i="${k}" title="Ingang weghalen (mag niet als een regel hem gebruikt)">✕</button></div>`;
   }).join('');
-  const status = !b.device ? 'Kies een apparaat.' : !b.ready ? 'Het apparaat meldt (nog) geen scènes: het blok wacht.' : b.active ? `Kiest nu: <b>${esc(b.active_name)}</b> (regel ${b.active_rule + 1}).` : b.unsure ? 'Een ingang heeft geen waarde: er klopt geen regel en het blok laat alles zoals het was.' : 'Geen regel klopt: geen scène.';
-  return `<h3>${esc(b.name)}</h3><div class="row"><span class="badge ${b.ready ? 'ok' : ''}">${b.ready ? (b.online ? 'verbonden' : 'offline') : 'wacht'}</span></div>
-    <div class="sub">Kiest welke scène een ledstrip speelt. De regels gaan van boven naar onder: de <b>eerste regel waarvan alle voorwaarden kloppen</b> bepaalt de scène. ${status}</div>${props}
+  const lamps = (b.lamps || []).length > 0;
+  const chosen = b.active_rule !== null && b.active_rule !== undefined ? [b.active_name ? `scène <b>${esc(b.active_name)}</b>` : '', b.active_colour ? `kleur <b>${esc(b.active_colour)}</b>` : ''].filter(Boolean).join(' en ') : '';
+  const status = !b.device && !lamps ? 'Kies een ledstrip of voeg lampen toe.' : b.device && !b.ready && !lamps ? 'Het apparaat meldt (nog) geen scènes: het blok wacht.'
+    : chosen ? `Kiest nu: ${chosen} (regel ${b.active_rule + 1}).` : b.unsure ? 'Een ingang heeft geen waarde: er klopt geen regel en het blok laat alles zoals het was.' : 'Geen regel klopt: niets gekozen.';
+  return `<h3>${esc(b.name)}</h3><div class="row"><span class="badge ${b.ready || lamps ? 'ok' : ''}">${b.device ? (b.ready ? (b.online ? 'verbonden' : 'offline') : 'wacht') : lamps ? 'lampen' : 'leeg'}</span></div>
+    <div class="sub">Kiest welke scène een ledstrip speelt en/of welke kleur Tuya-lampen krijgen. De regels gaan van boven naar onder: de <b>eerste regel waarvan alle voorwaarden kloppen</b> bepaalt de scène. ${status}</div>${props}
     ${devSel}
+    ${scqLamps(b)}
     <h2>Ingangen</h2>${ins || '<div class="sub">Nog geen ingangen. Een ingang is een 0/1 (een timer of module) of een tijd (een module, bv. Vaste tijd of Zonsopgang). Je kunt ze ook op het blok zelf aansluiten door te slepen.</div>'}
     <div class="row" style="margin-top:6px"><button class="btn small" type="button" data-sc="qaddin">+ Ingang</button></div>
     <h2>Regels</h2>${b.rules.map((r, n) => scqRule(b, r, n)).join('') || '<div class="sub">Nog geen regels.</div>'}
-    <div class="row" style="margin-top:6px"><button class="btn small" type="button" data-sc="qaddrule" ${b.defs.length && SCN.lib.length ? '' : 'disabled'}>+ Regel</button>${b.defs.length ? '' : '<span class="sub">maak eerst een ingang</span>'}</div>
+    <div class="row" style="margin-top:6px"><button class="btn small" type="button" data-sc="qaddrule" ${b.defs.length && (SCN.lib.length || lamps) ? '' : 'disabled'}>+ Regel</button>${b.defs.length ? '' : '<span class="sub">maak eerst een ingang</span>'}</div>
     <div class="sub"><b>Een wekker</b> start de scène een aantal minuten <i>voor</i> de wekkertijd en laat hem lopen tot een aantal minuten erna. Is de ingang een <b>timer</b>, dan telt de timer die minuten eerder (en stopt hij ook eerder); alleen dan en alleen als de regel verder niets vraagt, krijgt het apparaat de komende starts vooraf en start de wekker ook als de add-on of het netwerk weg is. Een scène start meteen als de keuze verandert; een scène die niet meer geldt stopt alleen als ze zo is ingesteld (anders loopt ze uit). Een start wacht hoogstens 60 seconden op een apparaat dat niet bereikbaar is. Na een herstart of een wijziging van het blok onthoudt het alleen de stand en start het niets.</div>
     ${scnSection(b, dev)}
     <div class="row" style="margin-top:6px"><button class="btn small danger" type="button" data-sc="delscenes" data-id="${esc(b.id)}">Blok verwijderen</button></div>`;
@@ -423,9 +443,20 @@ Object.assign(SC_ACTIONS, {
   qdelin: (d) => { const b = scqBlock(); if (b) return scqSave(b, { inputs: scqInputs(b).filter((_, k) => k !== +d.i) }); },
   qaddrule: () => {
     const b = scqBlock();
-    if (!b || !b.defs.length || !SCN.lib.length) return;
+    const lamps = b && (b.lamps || []).length > 0;
+    if (!b || !b.defs.length || !(SCN.lib.length || lamps)) return;
     const i = b.defs[0];
-    return scqSave(b, { rules: [...scqRules(b), { scene: SCN.lib[0].id, when: [i.kind === 'bool' ? { op: 'on', in: i.id } : { op: 'after', in: i.id }] }] });
+    const what = b.device && SCN.lib.length ? { scene: SCN.lib[0].id, ...(lamps ? { colour: b.colour } : {}) } : lamps ? { scene: null, colour: b.colour } : { scene: SCN.lib[0].id };
+    return scqSave(b, { rules: [...scqRules(b), { ...what, when: [i.kind === 'bool' ? { op: 'on', in: i.id } : { op: 'after', in: i.id }] }] });
+  },
+  qlamprm: (d) => { const b = scqBlock(); if (b) return scqSave(b, { lamps: b.lamps.filter((_, i) => i !== +d.i) }); },
+  qlampapply: async () => { // dezelfde kleur nog eens naar alle lampen, bv. nadat een lamp weer aan het net hing
+    const b = scqBlock();
+    if (!b) return;
+    try {
+      const r = await api('POST', `scenerules/${b.id}/colour`, { color: b.colour });
+      toast(r.result.text, r.result.ok ? 4000 : 7000);
+    } finally { SC.force = true; await refresh(); }
   },
   qdelrule: (d) => { const b = scqBlock(); if (b) return scqSave(b, { rules: scqRules(b).filter((_, n) => n !== +d.r) }); },
   qup: (d) => { const b = scqBlock(), n = +d.r, rules = b && scqRules(b); if (b && n > 0) { [rules[n - 1], rules[n]] = [rules[n], rules[n - 1]]; return scqSave(b, { rules }); } },
@@ -484,6 +515,19 @@ document.addEventListener('change', (ev) => {
     scnPreviewSoon();
   } else if (t.dataset.qdev !== undefined && scqBlock()) {
     scqSave(scqBlock(), { device: t.value });
+  } else if (t.dataset.qcol && scqBlock()) { // de lampen en de kleurkiezer van het blok
+    const q = scqBlock(), f = t.dataset.qcol, value = t.value;
+    if (f === 'add' && !value) return;
+    t.blur();
+    act(async () => {
+      try {
+        if (f === 'add') await api('PUT', `scenerules/${q.id}`, { lamps: [...q.lamps, { device: value.slice(0, value.lastIndexOf('|')), dp: value.slice(value.lastIndexOf('|') + 1) }] });
+        else {
+          const r = await api('POST', `scenerules/${q.id}/colour`, { color: value }); // een kleur kiezen is toepassen
+          toast(r.result.text, r.result.ok ? 4000 : 7000);
+        }
+      } finally { SC.force = true; await refresh(); }
+    })();
   } else if (t.dataset.qin && scqBlock()) { // een ingang: naam, soort of bron
     const q = scqBlock(), ins = scqInputs(q), i = ins[+t.dataset.i], f = t.dataset.qin;
     if (!i) return;
@@ -494,7 +538,13 @@ document.addEventListener('change', (ev) => {
   } else if (t.dataset.qr !== undefined && t.dataset.qf && scqBlock()) { // een regel of een voorwaarde
     const q = scqBlock(), rules = scqRules(q), r = rules[+t.dataset.qr], f = t.dataset.qf;
     if (!r) return;
-    if (f === 'scene') r.scene = t.value;
+    if (f === 'scene') {
+      r.scene = t.value || null;
+      if (!r.scene && !r.colour) r.colour = q.colour; // een regel heeft een scène, een kleur of allebei
+    } else if (f === 'usecolour') {
+      if (t.checked) r.colour = q.colour;
+      else { delete r.colour; if (!r.scene && SCN.lib.length) r.scene = SCN.lib[0].id; }
+    } else if (f === 'colour') r.colour = t.value;
     else {
       const c = r.when[+t.dataset.qc];
       if (!c) return;

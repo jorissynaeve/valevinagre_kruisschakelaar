@@ -1,9 +1,10 @@
-"""Regels die kiezen welke scène een ledstrip speelt (blok "Scènes" op het schema, DESIGN.md §43).
+"""Regels die kiezen welke scène een ledstrip speelt en welke kleur Tuya-lampen krijgen (blok "Scènes" op het schema, DESIGN.md §43).
 
-Een regelblok hoort bij een HUISDEV-apparaat met scènes en heeft:
+Een regelblok hoort bij een HUISDEV-apparaat met scènes (de ledstrip, mag ontbreken) en/of bij Tuya-lampen met een kleurdatapunt (`lamps`, zie colours.py) en heeft:
 
   ingangen  een lijst met een naam, een soort en een bron: `bool` (een 0/1 van een timer, module of apparaat) of `time` (een tijd in minuten sinds middernacht)
-  regels    van boven naar onder; de eerste waarvan alle voorwaarden kloppen bepaalt de scène. Een voorwaarde is een van
+  regels    van boven naar onder; de eerste waarvan alle voorwaarden kloppen bepaalt de scène en/of de kleur (een regel heeft er minstens een van beide:
+            `scene` is None voor een regel met alleen een kleur, `colour` ontbreekt voor een regel met alleen een scène). Een voorwaarde is een van
               on / off       een 0/1-ingang is 1 (of 0)
               between        de tijd van nu is tussen twee tijd-ingangen (begin hoort erbij, einde niet; "van" later dan "tot" loopt over middernacht)
               after / before de tijd van nu is na (of voor) een tijd-ingang
@@ -21,6 +22,7 @@ import re
 from pathlib import Path
 from typing import Callable
 
+from .colours import clean_colour, clean_lamps
 from .logic import BOOL, DAY, TIME, _between
 from .model import ModelError, fits, source_type
 
@@ -37,6 +39,7 @@ MAX_CONDS = 6
 MAX_NAME = 60
 MAX_WAKE = 720  # minuten voor of na de wekkertijd
 DEFAULT_HOLD = 60
+DEFAULT_COLOUR = "#ffffff"
 
 
 def _int(x) -> bool:
@@ -140,16 +143,21 @@ def _clean_rules(raw, ins: list[dict], scenes) -> list[dict]:
     for n, r in enumerate(raw, 1):
         if not isinstance(r, dict):
             raise ModelError(f"regel {n}: object verwacht")
-        sid = r.get("scene")
-        if not isinstance(sid, str) or sid not in scenes:
-            raise ModelError(f"regel {n}: kies een scène")
+        sid = r.get("scene") or None
+        if sid is not None and (not isinstance(sid, str) or sid not in scenes):
+            raise ModelError(f"regel {n}: kies een scène of een kleur")
+        colour = r.get("colour") or None
+        if colour is not None:
+            colour = clean_colour(colour, f"regel {n}")
+        if sid is None and colour is None:
+            raise ModelError(f"regel {n}: kies een scène of een kleur")
         conds = r.get("when")
         if not isinstance(conds, list) or not conds:
             raise ModelError(f"regel {n}: geef minstens een voorwaarde")
         if len(conds) > MAX_CONDS:
             raise ModelError(f"regel {n}: maximaal {MAX_CONDS} voorwaarden")
         try:
-            out.append({"scene": sid, "when": [_clean_cond(c, by) for c in conds]})
+            out.append({"scene": sid, "when": [_clean_cond(c, by) for c in conds], **({"colour": colour} if colour else {})})
         except ModelError as e:
             raise ModelError(f"regel {n}: {e}") from None
     return out
@@ -161,6 +169,8 @@ def clean_block(raw, old: dict | None, scenes, check_ref: Callable[[str, str], N
     if not isinstance(raw, dict):
         raise ModelError("scènes: object verwacht")
     out = {k: (list(v) if isinstance(v, list) else v) for k, v in old.items()} if old else {"name": "", "device": "", "inputs": [], "inext": 1, "rules": []}
+    out.setdefault("lamps", [])
+    out.setdefault("colour", DEFAULT_COLOUR)
     if "name" in raw or not old:
         out["name"] = _name(raw.get("name"), "Scènes")
     if "device" in raw:
@@ -171,6 +181,10 @@ def clean_block(raw, old: dict | None, scenes, check_ref: Callable[[str, str], N
         if owner and owner != bid:
             raise ModelError("dit apparaat heeft al een blok Scènes: een apparaat heeft er hoogstens een")
         out["device"] = dev
+    if "lamps" in raw:
+        out["lamps"] = clean_lamps(raw["lamps"])
+    if "colour" in raw:
+        out["colour"] = clean_colour(raw["colour"])
     if "inputs" in raw:
         out["inputs"], out["inext"] = _clean_inputs(raw["inputs"], old, check_ref)
     elif "refs" in raw:  # alleen de bronnen wijzigen (een draad op het schema): {ingang-id: bron of null}
@@ -192,9 +206,24 @@ def used_scenes(block: dict) -> list[str]:
     """De scènes van de regels, in de volgorde van de regels, elk een keer."""
     out: list[str] = []
     for r in block["rules"]:
-        if r["scene"] not in out:
+        if r["scene"] is not None and r["scene"] not in out:
             out.append(r["scene"])
     return out
+
+
+def drop_scene(block: dict, sid: str) -> bool:
+    """De scène `sid` is uit de bibliotheek: een regel met alleen die scène valt weg, een regel met ook een kleur houdt de kleur. True als er iets veranderde."""
+    keep, changed = [], False
+    for r in block["rules"]:
+        if r["scene"] != sid:
+            keep.append(r)
+        elif r.get("colour"):
+            keep.append({**r, "scene": None})
+            changed = True
+        else:
+            changed = True
+    block["rules"] = keep
+    return changed
 
 
 def condition_text(c: dict, names: dict[str, str]) -> str:
@@ -264,7 +293,7 @@ def evaluate(block: dict, read, ahead, now: int) -> tuple[int | None, bool]:
 # ------------------------------------------------------------ bewaren
 
 class RuleStore:
-    """/data/scenerules.json: `{"next": N, "blocks": {"q1": {name, device, inext, inputs, rules}}}`. Ids worden nooit hergebruikt."""
+    """/data/scenerules.json: `{"next": N, "blocks": {"q1": {name, device, inext, inputs, rules, lamps, colour}}}`. Ids worden nooit hergebruikt."""
 
     def __init__(self, path: Path) -> None:
         self.path = Path(path)
@@ -300,8 +329,17 @@ class RuleStore:
                 except ModelError as e:
                     log.warning("scènes %s: een regel valt weg: %s", bid, e)
             n = v.get("inext")
+            try:  # lampen en kleur: iets wat niet meer klopt valt weg, de rest van het blok blijft
+                lamps = clean_lamps(v.get("lamps"))
+            except ModelError as e:
+                log.warning("scènes %s: de lampen vallen weg: %s", bid, e)
+                lamps = []
+            try:
+                colour = clean_colour(v.get("colour", DEFAULT_COLOUR))
+            except ModelError:
+                colour = DEFAULT_COLOUR
             self.items[bid] = {"name": _name(v.get("name"), "Scènes"), "device": v["device"] if isinstance(v.get("device"), str) else "", "inputs": ins,
-                               "inext": max(nxt, n if _int(n) else 1), "rules": rules[:MAX_RULES]}
+                               "inext": max(nxt, n if _int(n) else 1), "rules": rules[:MAX_RULES], "lamps": lamps, "colour": colour}
         n = raw.get("next")
         self.next = max(top, n if _int(n) else 1)
 
