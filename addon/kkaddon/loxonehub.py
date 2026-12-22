@@ -32,6 +32,7 @@ from aiohttp import web
 from . import loxone as lx
 from . import model as _model
 from .espdevhub import ACTION_GAP, REF_RE, _snap
+from .lghub import OUTPUTS as LG_OUTPUTS, REF_RE as LG_RE
 from .logic import BOOL, NUMBER, TIME
 from .model import SOURCE_RE, ModelError
 
@@ -51,6 +52,7 @@ ONLINE_RE = re.compile(r"^online:([a-z0-9_]{1,40})$")
 ACT_RE = re.compile(r"^a:([a-z0-9_]{1,40}):([a-z][a-z0-9_]{0,23})$")  # een actie van een Nuki-slot: `a:<apparaat>:<actie>`
 X_RE = re.compile(r"^x:([a-z0-9_]{1,40})$")  # een waarde van Loxone als bron voor de logica: `x:<signaal>`
 KINDS = ("bool", "int", "float", "time")  # `time`: een tekst met een tijd (de wekker), alleen voor een `x:`-signaal
+TV = "l:"  # een LG-tv als apparaat: `l:<id>`, zo botst haar id niet met dat van een ander apparaat
 NO_DEVICE = "-"  # de groep van signalen zonder apparaat (een timer of module als bron)
 MAIN = "main"  # het standaardkanaal: zijn poort is `out_port`
 TRAFFIC = 150  # zoveel berichten blijven in het verkeerslogboek
@@ -91,10 +93,11 @@ def local_ip(target: str) -> str:
 
 class LoxoneHub:
     def __init__(self, data_dir: Path, engine, espdev=None, port: int | None = None, clock=None, gap: float | None = None, start_delay: float | None = None,
-                 tick: float | None = None) -> None:
+                 tick: float | None = None, lg=None) -> None:
         self.path = Path(data_dir) / "loxone.json"
         self.engine = engine
         self.espdev = espdev
+        self.lg = lg  # LG-tv's (lghub.py)
         self.port = DEFAULT_IN_PORT if port is None else port  # 0: een vrije poort (tests)
         self.clock = clock or time.monotonic
         self.gap = GAP if gap is None else gap
@@ -354,7 +357,7 @@ class LoxoneHub:
         if p:  # het punt bepaalt wat het is
             kind = "bool" if p["kind"] == "bool" else "float" if p["kind"] == "float" else "int"
             dec, lo, hi = p["decimals"], p["min"], p["max"]
-        elif ONLINE_RE.match(ref) or ACT_RE.match(ref):
+        elif ONLINE_RE.match(ref) or ACT_RE.match(ref) or LG_RE.match(ref):
             kind, dec, lo, hi = "bool", 0, 0, 1
         dec = dec if isinstance(dec, int) and not isinstance(dec, bool) and 0 <= dec <= 6 else (1 if kind == "float" else 0)
         num = lambda x: x if isinstance(x, (int, float)) and not isinstance(x, bool) else None  # noqa: E731
@@ -436,17 +439,20 @@ class LoxoneHub:
 
     def add_device(self, did: str, prefix: str, points: list[dict] | None = None, channel: str | None = None) -> list[str]:
         """Signalen voor de punten van een apparaat: `<voorvoegsel>_<punt>` (naar Loxone) en `<voorvoegsel>_<punt>_set` (van Loxone), plus `<voorvoegsel>_ok`.
-        Zonder keuze: de punten die op het blok staan; instelbare punten krijgen ook een ingaand signaal."""
+        Zonder keuze: de punten die op het blok staan; instelbare punten krijgen ook een ingaand signaal.
+        Een tv (`l:<id>`) geeft alleen haar uitgangen naar Loxone: `<voorvoegsel>_on` en `<voorvoegsel>_watch`."""
         if channel not in (None, "", MAIN) and channel not in self.channels:
             raise ModelError("onbekend kanaal")
         prefix = str(prefix or "").strip().lower()
         if not re.fullmatch(r"[a-z0-9_]{1,24}", prefix):
             raise ModelError("voorvoegsel: kleine letters, cijfers en _, tot 24 tekens")
+        if did.startswith(TV):
+            return self._add(did, self._tv_signals(did, prefix), channel)
         cands = {c["pid"]: c for c in self.candidates(did)}
         dev = self.espdev.devices[did]
         if points is None:
             points = [{"pid": pid, "out": True, "in": c["in"]} for pid, c in cands.items() if c["on"]]
-        made, new = [], {}
+        new = {}
         for pt in points:
             c = cands.get(pt.get("pid"))
             if not c:
@@ -462,7 +468,18 @@ class LoxoneHub:
                     raise ModelError(f"{p['label']} kan Loxone niet zetten")
                 new[f"{prefix}_{c['pid']}_set"] = {"dir": "in", "ref": f"e:{did}:{c['pid']}", "label": label}
         new[f"{prefix}_ok"] = {"dir": "out", "ref": f"online:{did}", "label": f"{dev['name']}: bereikbaar (1) of niet (0)"}
-        cleaned = {}
+        return self._add(did, new, channel)
+
+    def _tv_signals(self, did: str, prefix: str) -> dict:
+        """Geen `_ok`: een tv die uit staat is niet bereikbaar, en dat zegt `_on` al. Bedienen gaat via een waarde van Loxone (x:) op het tv-blok."""
+        tid = did[len(TV):]
+        dev = self.lg.devices.get(tid) if self.lg else None
+        if not dev:
+            raise ModelError("onbekend apparaat")
+        return {f"{prefix}_{n}": {"dir": "out", "ref": f"l:{tid}:{n}", "label": f"{dev['name']}: {label}"} for n, _, label in LG_OUTPUTS}
+
+    def _add(self, group: str, new: dict, channel: str | None) -> list[str]:
+        made, cleaned = [], {}
         for sid, raw in new.items():
             if sid in self.signals:
                 continue  # eerder toegevoegd: niet overschrijven
@@ -472,7 +489,7 @@ class LoxoneHub:
             raise ModelError(f"hoogstens {MAX_SIGNALS} signalen")
         self.signals.update(cleaned)
         if channel and channel != MAIN and cleaned:
-            self.assign[did] = channel
+            self.assign[group] = channel
         self._save()
         self._poke()
         return made
@@ -895,13 +912,19 @@ class LoxoneHub:
 
     @staticmethod
     def group_of(s: dict) -> str:
-        """Bij welk apparaat een signaal hoort: het id van het apparaat, of `-` voor een bron zonder apparaat (timer, module)."""
+        """Bij welk apparaat een signaal hoort: het id van het apparaat (`l:<id>` voor een tv), of `-` voor een bron zonder apparaat (timer, module)."""
+        tv = LG_RE.match(s.get("ref") or "")
+        if tv:
+            return TV + tv.group(1)
         m = REF_RE.match(s.get("ref") or "") or ONLINE_RE.match(s.get("ref") or "") or ACT_RE.match(s.get("ref") or "")
         return m.group(1) if m else NO_DEVICE
 
     def group_name(self, g: str) -> str:
         if g == NO_DEVICE:
             return "Overig"
+        if g.startswith(TV):
+            tv = self.lg.devices.get(g[len(TV):]) if self.lg else None
+            return tv["name"] if tv else g
         dev = self.espdev.devices.get(g) if self.espdev else None
         return dev["name"] if dev else g
 

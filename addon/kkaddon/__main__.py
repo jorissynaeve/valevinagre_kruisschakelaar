@@ -111,7 +111,7 @@ async def run() -> None:
     tv.espdev = espdev  # de tv-pagina toont een momentopname van een Reolink-camera
     access = AccessHub(s.data_dir, engine)  # het toegangslogboek: detecties en deuren uit punten van die blokken
     access.espdev = espdev
-    loxone = LoxoneHub(s.data_dir, engine, espdev, port=s.loxone_port)  # de brug naar een Loxone Miniserver, in plaats van JavaLox
+    loxone = LoxoneHub(s.data_dir, engine, espdev, port=s.loxone_port, lg=lg)  # de brug naar een Loxone Miniserver, in plaats van JavaLox
     await loxone.start()
     remote = RemoteSensors(s.data_dir, links)  # de kWh-tellers van gekoppelde Tuya-toestellen als sensoren in HA, voor het energiedashboard
     mqtt.extras.append(remote)

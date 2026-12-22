@@ -14,6 +14,11 @@ function loxSlug(name) {
   return String(name || '').toLowerCase().normalize('NFD').replace(/[̀-ͯ]/g, '').replace(/[^a-z0-9]+/g, '_').replace(/^_|_$/g, '').slice(0, 20) || 'apparaat';
 }
 
+// Waar je signalen van kunt maken: de apparaten, en de tv's (als `l:<id>`).
+function loxDevices() {
+  return [...(S.espdev || []), ...(S.lg || []).map((t) => ({ id: `l:${t.id}`, name: t.name }))];
+}
+
 function loxValue(s) {
   if (s.logic) return s.held ? `${esc(s.text)}<div class="sub">voor de logica vandaag nog ${esc(s.held)}</div>` : s.pending ? `${esc(s.text)}<div class="sub">voor de logica pas bekend op die dag</div>` : s.value === null || s.value === undefined ? `<span class="sub">${esc(s.text || 'onbekend')}</span>` : esc(s.text);
   if (s.action) return s.danger ? '<span style="color:var(--warn)">opent de deur</span>' : '<span class="sub">actie</span>';
@@ -71,7 +76,7 @@ function viewLox() {
   if (LX.error) return `<div class="panel"><h3>Loxone</h3><p class="lead">${esc(LX.error)}</p></div>`;
   const groups = loxGroups();
   const rows = groups.map(loxGroup).join('') || '<p class="lead">Nog geen signalen. Kies hieronder een apparaat.</p>';
-  const devs =(S.espdev || []).map((d) => `<option value="${esc(d.id)}">${esc(d.name)}</option>`).join('');
+  const devs = loxDevices().map((d) => `<option value="${esc(d.id)}">${esc(d.name)}</option>`).join('');
   const st = LX.stats;
   const listening = LX.listen_error ? `<span class="badge bad">${esc(LX.listen_error)}</span>`
     : LX.udp || LX.http ? `<span class="badge ok">luistert op poort ${LX.port}</span>` : '<span class="badge warn">luistert niet</span>';
@@ -104,6 +109,7 @@ function viewLox() {
         ${LX.channels.length > 1 ? `<select id="lxdevch" aria-label="Kanaal">${LX.channels.map((c) => `<option value="${esc(c.id)}">${esc(c.name)}</option>`).join('')}</select>` : ''}
         <button class="btn" type="button" data-lx="adddev" ${devs ? '' : 'disabled'}>Signalen maken</button></div>
       <p class="sub" style="margin:8px 0 0">De punten die op het blok van het apparaat staan, gaan naar Loxone; wat instelbaar is kan Loxone ook zetten (<code>…_set</code>); <code>…_ok</code> meldt of het apparaat bereikbaar is.
+        Een tv geeft <code>…_on</code> (aan) en <code>…_watch</code> (wordt bekeken); bedienen doe je met een waarde van Loxone hieronder, op het schema verbonden met het tv-blok.
         Een gevaarlijk punt (zoals een deur) kan Loxone lezen, nooit zetten. Wil je andere punten, zet ze eerst op het blok van het apparaat.</p>
     </div>
 
@@ -236,7 +242,7 @@ const LX_ACTIONS = {
   },
   adddev: async () => {
     const did = $('#lxdev').value;
-    const dev = (S.espdev || []).find((x) => x.id === did);
+    const dev = loxDevices().find((x) => x.id === did);
     const r = await api('POST', 'loxone/device', { did, prefix: $('#lxpre').value.trim() || loxSlug(dev && dev.name), channel: ($('#lxdevch') || {}).value || '' });
     toast(r.made.length ? `${r.made.length} signalen gemaakt` : 'Er waren al signalen met deze namen');
   },

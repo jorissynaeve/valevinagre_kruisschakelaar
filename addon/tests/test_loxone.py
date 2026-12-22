@@ -924,3 +924,27 @@ def test_the_traffic_log_shows_what_really_went_over_the_line_newest_first(tmp_p
             mini.close()
 
     run(go())
+
+
+# ------------------------------------------------------------ de LG-tv als apparaat
+
+
+class StubTv:
+    devices = {"tuin": {"name": "Woonkamer-tv"}}  # hetzelfde id als het apparaat `tuin`: ze mogen niet door elkaar lopen
+    values = {"l:tuin:on": True, "l:tuin:watch": False}
+
+
+def test_a_tv_becomes_signals_to_loxone_in_its_own_group(tmp_path):
+    r, esp, hub = make(tmp_path, lg=StubTv())
+    r.engine.lg_value = StubTv.values.get
+    cid = hub.add_channel("Tv", 9200)
+    assert hub.add_device("l:tuin", "tv", channel=cid) == ["tv_on", "tv_watch"]
+    on = hub.signals["tv_on"]
+    assert (on["dir"], on["ref"], on["kind"]) == ("out", "l:tuin:on", "bool")
+    assert hub.group_of(on) == "l:tuin" and hub.group_name("l:tuin") == "Woonkamer-tv" and hub.channel_of(on) == cid
+    assert hub._read("l:tuin:on") == 1 and hub._read("l:tuin:watch") == 0
+    assert hub.add_device("l:tuin", "tv") == []
+    hub.add_device("tuin", "tuin")
+    assert hub.channel_of(hub.signals["tuin_motion"]) == "main"
+    with pytest.raises(ModelError, match="onbekend apparaat"):
+        hub.add_device("l:weg", "w")
