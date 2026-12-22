@@ -2816,8 +2816,8 @@ document.addEventListener('pointerdown', (ev) => {
     const b = scBlock(bk.dataset.block);
     ev.preventDefault();
     SC.sel = b.key;
-    render(); // eerst tekenen: tijdens het slepen slaat render() over, en de zijbalk moet meteen open
     SC.drag = { k: b.key, dx: b.x - pt.x, dy: b.y - pt.y, moved: false };
+    scDraw(); // alleen het blok markeren: het eigenschappenvenster opent pas bij het loslaten, zodat slepen het niet laat flitsen
     svg.setPointerCapture(ev.pointerId);
     return;
   }
@@ -2858,6 +2858,7 @@ function scUp(ev) {
     const b = scBlock(d.k);
     $('#scpanel').classList.remove('away');
     if (d.moved) SC.popFor = null; // na het verplaatsen opnieuw naast het blok
+    render(); // nu pas het eigenschappenvenster voor de gekozen selectie
     if (b && d.moved) act(() => scPlace(b.key, b.page, b.x, b.y))();
   }
 }
